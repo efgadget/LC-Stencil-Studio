@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Canvas Widget
-Release 0.9.6-dev
+Release 0.9.7-dev
 """
 
 import math
@@ -109,11 +109,11 @@ class Canvas(QGraphicsView):
         return True
 
     @staticmethod
-    def apply_item_geometry(item, geometry):
-        """Apply stored unrotated dimensions with rotation about image center."""
+    def apply_item_geometry(item, geometry, *, physical=False):
+        """Legacy LCS dimensions include Qt paint padding; live CAD does not."""
         if not geometry:
             return
-        rect = item.boundingRect()
+        rect = item.artwork_rect() if physical else item.boundingRect()
         current_transform = item.transform()
         width = geometry.get("width", rect.width() * abs(current_transform.m11()))
         height = geometry.get("height", rect.height() * abs(current_transform.m22()))
@@ -144,12 +144,20 @@ class Canvas(QGraphicsView):
         return item.mapRectToScene(item.rect()) if item is not None else None
 
     def get_selected_geometry(self):
-        return self.get_item_geometry(self.image_engine.image_item)
+        return self.get_artwork_geometry(self.image_engine.image_item)
+
+    def get_artwork_geometry(self, item):
+        return self._item_geometry(item, physical=True)
 
     def get_item_geometry(self, item):
+        # Keep the original LCS v1/v2 serialization contract. Changing these
+        # saved dimensions would silently resize drawings in earlier builds.
+        return self._item_geometry(item, physical=False)
+
+    def _item_geometry(self, item, *, physical):
         if item is None:
             return None
-        rect = item.boundingRect()
+        rect = item.artwork_rect() if physical else item.boundingRect()
         transform = item.transform()
         return {
             "x": item.pos().x(),
@@ -164,7 +172,7 @@ class Canvas(QGraphicsView):
         item = self.editable_item()
         if item is None:
             return False
-        rect = item.boundingRect()
+        rect = item.artwork_rect()
         current = self.get_selected_geometry()
         if width is None:
             width = current["width"]
@@ -181,7 +189,7 @@ class Canvas(QGraphicsView):
                 item, {"width": width, "height": height,
                        "x": current["x"] if x is None else x,
                        "y": current["y"] if y is None else y,
-                       "rotation": current["rotation"] if rotation is None else rotation})
+                       "rotation": current["rotation"] if rotation is None else rotation}, physical=True)
         except (ValueError, TypeError):
             return False
         if self.selection_overlay:
@@ -197,7 +205,7 @@ class Canvas(QGraphicsView):
         material_rect = self.material_rect()
         if material_rect is None:
             return False
-        item_rect = item.sceneBoundingRect()
+        item_rect = item.mapRectToScene(item.artwork_rect())
         delta = material_rect.center() - item_rect.center()
         item.setPos(item.pos() + delta)
         self.project.modified = True
@@ -247,7 +255,7 @@ class Canvas(QGraphicsView):
         material_rect = self.material_rect()
         if item is None or material_rect is None:
             return False
-        bounds = item.sceneBoundingRect()
+        bounds = item.mapRectToScene(item.artwork_rect())
         if min(bounds.width(), bounds.height(), material_rect.width(), material_rect.height()) <= 0:
             return False
         # Fit the rotated bounding rectangle while keeping the current aspect

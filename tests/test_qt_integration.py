@@ -158,13 +158,13 @@ class QtIntegrationTests(unittest.TestCase):
                                                      rotation=33, lock_aspect=False))
         self.assertTrue(canvas.center_selected())
         real = canvas.material_rect()
-        center = engine.image_item.sceneBoundingRect().center()
+        center = engine.image_item.mapRectToScene(engine.image_item.artwork_rect()).center()
         self.assertAlmostEqual(real.width(), 300)
         self.assertAlmostEqual(real.height(), 300)
         self.assertAlmostEqual(center.x(), real.center().x(), places=6)
         self.assertAlmostEqual(center.y(), real.center().y(), places=6)
         self.assertTrue(canvas.fit_selected_to_material())
-        rect = engine.image_item.sceneBoundingRect()
+        rect = engine.image_item.mapRectToScene(engine.image_item.artwork_rect())
         self.assertLessEqual(rect.width(), real.width() + 1e-6)
         self.assertLessEqual(rect.height(), real.height() + 1e-6)
         self.assertAlmostEqual(max(rect.width(), rect.height()), 300, places=5)
@@ -924,3 +924,26 @@ class QtIntegrationTests(unittest.TestCase):
         with patch.object(QFileDialog,"getOpenFileName",return_value=(str(target),"")):
             self.window.open_project()
         self.assertEqual(collect_design(canvas),before)
+
+    def test_physical_cad_dimensions_keep_legacy_scene_geometry(self):
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        self.assertTrue(canvas.import_image(str(self.image)))
+        record=engine.active
+        self.assertEqual(canvas.get_selected_geometry()["width"],60)
+        self.assertEqual(canvas.get_selected_geometry()["height"],60)
+        self.assertTrue(canvas.set_selected_geometry(width=120,height=90,lock_aspect=False))
+        self.assertEqual(canvas.get_selected_geometry()["width"],120)
+        self.assertEqual(canvas.get_selected_geometry()["height"],90)
+        # Serialization remains compatible with 0.9.6 and its padded bounds.
+        stored=canvas.get_item_geometry(record.item)
+        self.assertAlmostEqual(stored["width"],record.item.boundingRect().width()*2)
+        self.assertAlmostEqual(stored["height"],record.item.boundingRect().height()*1.5)
+        scene_matrix=record.item.sceneTransform()
+        target=self.root/"physical.lcs"
+        self.assertTrue(self.window._save_to(str(target)))
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(target),"")):
+            self.window.open_project()
+        self.assertEqual(engine.active.item.sceneTransform(),scene_matrix)
+        self.assertEqual(canvas.get_selected_geometry()["width"],120)
+        self.assertEqual(canvas.get_selected_geometry()["height"],90)

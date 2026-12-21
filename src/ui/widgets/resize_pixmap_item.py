@@ -8,7 +8,7 @@ Resize is handled exclusively by SelectionOverlay.
 """
 
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsPathItem
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QPainterPath, QPen, QColor
 
 
@@ -30,6 +30,10 @@ class ResizablePixmapItem(QGraphicsPixmapItem):
 
         self._vector_item = None
         self._vector_only = False
+
+    def artwork_rect(self):
+        """Physical image bounds, excluding Qt's half-pixel paint padding."""
+        return QRectF(self.offset(), self.pixmap().deviceIndependentSize())
 
     def show_vector_path(self, contours, only=False):
         if self._vector_item is None:

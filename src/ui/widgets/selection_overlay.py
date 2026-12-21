@@ -37,7 +37,7 @@ class SelectionOverlay(QGraphicsItem):
         return self.parentItem().boundingRect()
 
     def _handles(self):
-        rect = self.parentItem().boundingRect()
+        rect = self.parentItem().artwork_rect()
         inset = self.handle_size / 2 + 1
         return {
             "top_left": QPointF(rect.left() + inset, rect.top() + inset),
@@ -47,7 +47,7 @@ class SelectionOverlay(QGraphicsItem):
         }
 
     def _opposite_corner(self, handle):
-        rect = self.parentItem().boundingRect()
+        rect = self.parentItem().artwork_rect()
         return {
             "top_left": rect.bottomRight(),
             "top_right": rect.bottomLeft(),
@@ -59,7 +59,7 @@ class SelectionOverlay(QGraphicsItem):
         if self.parentItem() is None:
             return
 
-        rect = self.parentItem().boundingRect()
+        rect = self.parentItem().artwork_rect()
         pen = QPen(QColor(0, 255, 0))
         pen.setWidth(2)
         painter.setPen(pen)

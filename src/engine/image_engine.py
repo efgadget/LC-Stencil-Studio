@@ -168,7 +168,7 @@ class ImageEngine:
     def _make_record(pixmap, png, source_name, source_path="", element_id=None):
         pixmap.setDevicePixelRatio(1.0)
         item = ResizablePixmapItem(QPixmap(pixmap))
-        rect = item.boundingRect()
+        rect = item.artwork_rect()
         item.setPos(-rect.width() / 2, -rect.height() / 2)
         item.setTransformOriginPoint(rect.center())
         record = ImageRecord(item=item, original=QPixmap(pixmap), png=png,

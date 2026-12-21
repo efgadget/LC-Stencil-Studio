@@ -326,7 +326,7 @@ class MainWindow(QMainWindow):
         revision = record.raster_revision
         try:
             base = engine.advanced_bridge_source(record)
-            geometry = self.canvas.get_item_geometry(record.item)
+            geometry = self.canvas.get_artwork_geometry(record.item)
             saved = record.bridge_settings
             advanced = saved.get("algorithm") == 2
             bridges = parse_bridges(saved["bridges"]) if advanced else ()
@@ -394,7 +394,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Ponticelli",
                                 "Ripristina le proporzioni dell'immagine per calcolare i ponticelli in mm.")
             return
-        geometry = self.canvas.get_item_geometry(item)
+        geometry = self.canvas.get_artwork_geometry(item)
         width_mm = geometry["width"]
         previous_width = engine.bridge_settings.get("bridge_width_mm", 1.5)
         bridge_mm, ok = QInputDialog.getDouble(

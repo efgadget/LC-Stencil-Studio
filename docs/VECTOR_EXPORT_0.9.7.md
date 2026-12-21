@@ -26,3 +26,12 @@ parametri macchina o controllo fisico delle isole. Prima di lavorare sul laser
 importare il file, verificare scala 1:1, sovrapposizioni e ordine di taglio
 nel software macchina. La compatibilità operativa su macchina reale e Windows
 rimane da verificare.
+
+## Precisione CAD e compatibilità
+
+Qt espande il rettangolo di disegno di una frazione di pixel per il rendering.
+Le misure CAD e dei ponticelli ora usano il rettangolo fisico dei pixel, non
+quel margine di rendering. Le dimensioni interne salvate nel formato LCS
+restano quelle del contratto precedente: riaprire un file esistente conserva
+esattamente le trasformazioni, mentre il pannello mostra la misura fisica
+corretta (che può essere leggermente diversa da quella indicata in 0.9.6).
