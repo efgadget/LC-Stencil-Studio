@@ -18,12 +18,6 @@
         "thickness": 0.19
     },
     {
-        "name": "PVC 300x300",
-        "width": 300,
-        "height": 300,
-        "thickness": 0.50
-    },
-    {
         "name": "MDF 300x300",
         "width": 300,
         "height": 300,

@@ -24,11 +24,13 @@ from ui.dialogs.group_dialog import GroupDialog
 from ui.dialogs.kerf_dialog import KerfDialog
 from ui.dialogs.help_dialog import HelpDialog
 from ui.dialogs.material_dialog import MaterialDialog
+from ui.dialogs.preflight_dialog import PreflightDialog
+from core.preflight import PreflightOptions, write_verified_export
 from core.kerf import compensate_design
 from core.layers import OPERATIONS
 from engine.document_engine import DocumentEngine
 from engine.export_engine import collect_design
-from core.vector_export import export_path, write_export
+from core.vector_export import export_path
 from core.version import APP_VERSION
 from engine.image_engine import ImageEngine
 
@@ -40,6 +42,7 @@ class MainWindow(QMainWindow):
         self.document = DocumentEngine()
         self.document.set_project(project)
         self.project = project
+        self.preflight_options = PreflightOptions()
         self._updating_properties = False
         self._element_signature = None
         self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {project.name}")
@@ -69,6 +72,8 @@ class MainWindow(QMainWindow):
         export_menu = file_menu.addMenu("Esporta tracciati")
         self.kerf_action = export_menu.addAction("Compensazione kerf…")
         self.kerf_action.triggered.connect(self.edit_kerf)
+        self.preflight_action = export_menu.addAction("Verifica file laser…")
+        self.preflight_action.triggered.connect(self.verify_laser)
         export_menu.addSeparator()
         self.export_svg_action = export_menu.addAction("SVG (.svg)")
         self.export_svg_action.triggered.connect(self.export_svg)
@@ -135,6 +140,7 @@ class MainWindow(QMainWindow):
         # The sheet alone changes; never clear the scene or rebuild artwork.
         if not self.canvas.change_material(material):
             return False
+        self.preflight_options = PreflightOptions()
         self.refresh_properties()
         self.canvas.fit_material()
         bounds = self.canvas.material_rect()
@@ -180,6 +186,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != dialog.DialogCode.Accepted:
             return
         self.project = dialog.get_project()
+        self.preflight_options = PreflightOptions()
         self.document.set_project(self.project)
         self.canvas.reset_for_project(self.project)
         self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {self.project.name}")
@@ -221,6 +228,7 @@ class MainWindow(QMainWindow):
             return
         # Only commit after every asset and preview has been decoded successfully.
         self.project = project
+        self.preflight_options = PreflightOptions()
         self.document.set_project(project)
         self.canvas.restore_project(project, prepared)
         project.modified = False
@@ -288,21 +296,40 @@ class MainWindow(QMainWindow):
     def export_dxf(self):
         return self._export_vectors("dxf")
 
-    def _export_vectors(self, format):
-        title = f"Esporta {format.upper()}"
+    def _verified_snapshot(self, title, *, exporting=False):
         if self.processing_panel.has_pending() or self.vector_panel.has_pending():
             QMessageBox.information(self, title, "Attendi il completamento delle anteprime e dei tracciati.")
-            return False
+            return None
         try:
-            design = compensate_design(collect_design(self.canvas),self.project.kerf_mm)
-            if design.warnings:
-                answer = QMessageBox.question(
-                    self, title, "\n\n".join(design.warnings) +
-                    "\n\nContinuare con l'esportazione?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No)
-                if answer != QMessageBox.StandardButton.Yes:
-                    return False
+            design = collect_design(self.canvas)
+            # Report a failed compensation immediately, before the save dialogue.
+            if self.project.kerf_mm:
+                compensate_design(design, self.project.kerf_mm)
+        except (ValueError, OverflowError) as exc:
+            QMessageBox.warning(self, title, str(exc))
+            return None
+        dialog = PreflightDialog(design, self.project.material, self.project.kerf_mm,
+                                 self, exporting=exporting, options=self.preflight_options)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return None
+        result = dialog.result_snapshot
+        if result is None or not result.passed:
+            return None
+        # Reuse thresholds for this open project, never the material confirmation.
+        values = dialog.options()
+        self.preflight_options = PreflightOptions(values.mode, values.margin_mm, values.detail_mm)
+        return result
+
+    def verify_laser(self):
+        return self._verified_snapshot("Verifica file laser") is not None
+
+    def _export_vectors(self, format):
+        title = f"Esporta {format.upper()}"
+        result = self._verified_snapshot(title, exporting=True)
+        if result is None:
+            return False
+        design = result.design
+        try:
             filename, _ = QFileDialog.getSaveFileName(
                 self, title, self.project.name+"."+format,
                 f"Tracciati {format.upper()} (*.{format})")
@@ -317,7 +344,7 @@ class MainWindow(QMainWindow):
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                         QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                     return False
-            write_export(destination, design, format)
+            write_verified_export(destination, result, format)
         except (ValueError, OSError, OverflowError) as exc:
             QMessageBox.warning(self, title, str(exc))
             return False
@@ -507,6 +534,7 @@ class MainWindow(QMainWindow):
         self.material_toolbar_action.setToolTip("Imposta il materiale del progetto")
         self.material_toolbar_action.triggered.connect(self.edit_material)
         toolbar.addAction(self.material_toolbar_action)
+        toolbar.addAction(self.preflight_action)
         self.help_toolbar_action = QAction("Aiuto", self)
         self.help_toolbar_action.setToolTip("Apri la guida rapida (F1)")
         self.help_toolbar_action.triggered.connect(self.show_help)

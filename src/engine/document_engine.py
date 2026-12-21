@@ -206,7 +206,9 @@ class DocumentEngine:
                 thickness=float(mdata.get("thickness", 0.0)),
                 color=mdata.get("color", "white"),
             )
-            if (not math.isfinite(material.width) or not math.isfinite(material.height)
+            if (not isinstance(material.name, str) or not material.name.strip()
+                    or not math.isfinite(material.width) or not math.isfinite(material.height)
+                    or not math.isfinite(material.thickness) or material.thickness < 0
                     or material.width <= 0 or material.height <= 0):
                 return None
             project = Project(name=path.stem, material=material)

@@ -23,6 +23,7 @@ from ui.windows.main_window import MainWindow
 from ui.dialogs.vector_editor_dialog import VectorEditorDialog
 from ui.dialogs.help_dialog import HelpDialog
 from ui.dialogs.material_dialog import MaterialDialog
+from ui.dialogs.preflight_dialog import PreflightDialog
 from ui.dialogs.bridge_editor_dialog import BridgeEditorDialog
 from core.bridge_editing import Bridge, connectivity
 
@@ -48,6 +49,52 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertTrue(mask.save(str(self.image)))
         self.window = MainWindow(Project("Qt", Material("Mylar", 300, 300, 0.19)))
         self.addCleanup(self.window.deleteLater)
+
+    def _approve_generic_preflight(self, dialog):
+        dialog.mode.setCurrentIndex(dialog.mode.findData("cut"))
+        dialog.confirm.setChecked(True)
+        self.assertTrue(dialog.calculate(), dialog.report.toPlainText())
+        dialog.accept()
+        return dialog.result()
+
+    def test_preflight_toolbar_and_stencil_blocks_island(self):
+        record = self._auto_vector()
+        from engine.export_engine import collect_design
+        dialog = PreflightDialog(collect_design(self.window.canvas),
+                                 self.window.project.material, 0, self.window, exporting=True)
+        self.addCleanup(dialog.deleteLater)
+        self.assertIn(self.window.preflight_action, self.window.findChild(QToolBar).actions())
+        dialog.margin.setValue(1)
+        dialog.detail.setValue(1)
+        dialog.confirm.setChecked(True)
+        self.assertFalse(dialog.calculate())
+        self.assertIn("parti separate", dialog.report.toPlainText())
+        self.assertFalse(dialog.apply_button.isEnabled())
+        dialog.accept()
+        self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        dialog.mode.setCurrentIndex(dialog.mode.findData("cut"))
+        self.assertTrue(dialog.calculate(), dialog.report.toPlainText())
+        dialog.margin.setValue(2)
+        self.assertFalse(dialog.apply_button.isEnabled())
+        self.assertIsNone(dialog.result_snapshot)
+
+    def test_preflight_block_does_not_open_save_or_overwrite(self):
+        self._auto_vector()
+        path = self.root / "prior.svg"
+        path.write_bytes(b"prior")
+        def reject_island(dialog):
+            dialog.margin.setValue(1)
+            dialog.detail.setValue(1)
+            dialog.confirm.setChecked(True)
+            self.assertFalse(dialog.calculate())
+            dialog.accept()
+            return dialog.result()
+        with patch.object(PreflightDialog, "exec", new=reject_island), patch.object(
+                QFileDialog, "getSaveFileName") as save:
+            self.assertFalse(self.window.export_svg())
+            self.assertFalse(self.window.export_dxf())
+            self.assertFalse(save.called)
+        self.assertEqual(path.read_bytes(), b"prior")
 
     def test_help_toolbar_and_menu_open_same_offline_guide(self):
         toolbar = self.window.findChild(QToolBar)
@@ -968,7 +1015,7 @@ class QtIntegrationTests(unittest.TestCase):
         canvas.fit_material()
         self.assertEqual(collect_design(canvas),design)
         target=self.root/"output"
-        with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Yes),patch.object(
+        with patch.object(PreflightDialog,"exec",new=lambda d:self._approve_generic_preflight(d)),patch.object(
                 QFileDialog,"getSaveFileName",return_value=(str(target),"")):
             self.window.export_svg_action.trigger()
             self.window.export_dxf_action.trigger()
@@ -1003,7 +1050,7 @@ class QtIntegrationTests(unittest.TestCase):
             self.assertFalse(dialog.called)
             self.assertFalse(path.exists())
         self.assertTrue(canvas.center_selected())
-        with patch.object(QFileDialog,"getSaveFileName",return_value=("","")):
+        with patch.object(PreflightDialog,"exec",new=lambda d:self._approve_generic_preflight(d)),patch.object(QFileDialog,"getSaveFileName",return_value=("","")):
             self.assertFalse(self.window.export_svg())
         self.assertFalse(path.exists())
 
@@ -1144,7 +1191,7 @@ class QtIntegrationTests(unittest.TestCase):
         self.window.operation_combo.setCurrentIndex(self.window.operation_combo.findData("engrave"))
         self.assertEqual(engraving.layer.operation,"engrave")
         self.assertEqual(engraving.item._vector_item.pen().color().name(),"#0000ff")
-        self.assertTrue(canvas.set_selected_geometry(x=30,y=20))
+        self.assertTrue(canvas.set_selected_geometry(x=100,y=60))
         self.assertTrue(canvas.duplicate_selected())
         clone=engine.active
         self.assertEqual(clone.layer.operation,"engrave")
@@ -1160,7 +1207,7 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertEqual([l.operation for l in before.layers],["cut","engrave"])
         self.assertEqual([l.group for l in before.layers],["Progetto","Progetto"])
         target=self.root/"roles.svg"
-        with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Yes),patch.object(
+        with patch.object(PreflightDialog,"exec",new=lambda d:self._approve_generic_preflight(d)),patch.object(
                 QFileDialog,"getSaveFileName",return_value=(str(target),"")):
             self.assertTrue(self.window.export_svg())
         root=ET.parse(target).getroot()
@@ -1204,10 +1251,13 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertTrue(self.window.project.modified)
         self.assertEqual(engine.snapshot(canvas.get_item_geometry),saved)
         target=self.root/"compensated.svg"
-        with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Yes) as confirm,patch.object(
+        def verify_kerf(dialog):
+            result = self._approve_generic_preflight(dialog)
+            self.assertIn("Kerf già applicato",dialog.report.toPlainText())
+            return result
+        with patch.object(PreflightDialog,"exec",new=verify_kerf),patch.object(
                 QFileDialog,"getSaveFileName",return_value=(str(target),"")):
             self.assertTrue(self.window.export_svg())
-            self.assertIn("Kerf già applicato",confirm.call_args.args[2])
         root=ET.parse(target).getroot()
         self.assertEqual(root.attrib["data-kerf-mm"],"0.5")
         self.assertTrue(root.findall(f".//{{{SVG_NS}}}path"))
