@@ -11,11 +11,13 @@ from pathlib import Path
 
 from core.project import Project
 from core.layers import normalize_layer
+from core.kerf import normalize_kerf
 from core.material import Material
 
 
 class DocumentEngine:
     FORMAT_VERSION = 2
+    KERF_FORMAT_VERSION = 3
     LEGACY_FORMAT_VERSION = 1
 
     def __init__(self):
@@ -97,10 +99,10 @@ class DocumentEngine:
         p = self.project
         if p is None:
             return False
-        if image_path is None and image_geometry is None and stencil_preview is None and p.format_version == 2:
+        if image_path is None and image_geometry is None and stencil_preview is None and p.format_version in (2,3):
             return self.save_scene_project(filename, p.elements, p.assets, p.selected_element_id)
         # Never silently down-convert a v2 scene that already contains artwork.
-        if p.format_version == 2 and p.elements:
+        if (p.format_version in (2,3) and p.elements) or p.kerf_mm:
             return False
         path = self._path(filename)
         source = p.image_path if image_path is None else image_path
@@ -172,16 +174,20 @@ class DocumentEngine:
             return False
         try:
             self.validate_scene(elements, assets, selected_id)
+            kerf = normalize_kerf(p.kerf_mm)
         except (ValueError, TypeError, OverflowError):
             return False
         path = self._path(filename)
         data = self._header(p, path)
         data.update(elements=elements, assets=assets, selected_element_id=selected_id)
-        if not self._write_document(path, self.FORMAT_VERSION, data):
+        version = self.KERF_FORMAT_VERSION if kerf else self.FORMAT_VERSION
+        if kerf:
+            data["kerf_mm"] = kerf
+        if not self._write_document(path, version, data):
             return False
         p.elements, p.assets, p.selected_element_id = elements, assets, selected_id
         p.image_path, p.image_geometry, p.stencil_preview = "", {}, {}
-        self._finish(path, self.FORMAT_VERSION)
+        self._finish(path, version)
         return True
 
     def load_project(self, filename, *, commit=True):
@@ -190,7 +196,7 @@ class DocumentEngine:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             version = data.get("version")
-            if data.get("format") != "LC-Stencil-Studio" or version not in (1, 2):
+            if data.get("format") != "LC-Stencil-Studio" or version not in (1, 2, 3):
                 return None
             pdata = data["project"]
             mdata = pdata["material"]
@@ -207,6 +213,12 @@ class DocumentEngine:
             project.id = pdata.get("id", project.id)
             project.file_path = str(path)
             project.format_version = version
+            if version == self.KERF_FORMAT_VERSION:
+                project.kerf_mm = normalize_kerf(pdata["kerf_mm"])
+                if not project.kerf_mm:
+                    return None
+            elif "kerf_mm" in pdata:
+                return None
             if version == self.LEGACY_FORMAT_VERSION:
                 project.image_path = pdata.get("image_path", "")
                 project.image_geometry = pdata.get("image_geometry", {})

@@ -179,3 +179,29 @@ class DocumentTests(unittest.TestCase):
         elements[1]["layer"]["operation"]="unknown"
         self.assertFalse(self.engine.save_scene_project(target,elements,assets,"original"))
         self.assertEqual(target.read_bytes(),saved)
+
+    def test_kerf_schema_roundtrip_and_downgrade_only_when_disabled(self):
+        import json
+        elements,assets=self.scene_fixture()
+        target=self.root/"kerf.lcs"
+        self.engine.project.kerf_mm=.125
+        self.assertTrue(self.engine.save_scene_project(target,elements,assets,"original"))
+        data=json.loads(target.read_text())
+        self.assertEqual(data["version"],3)
+        self.assertEqual(data["project"]["kerf_mm"],.125)
+        loaded=self.engine.load_project(target)
+        self.assertEqual(loaded.kerf_mm,.125)
+        self.assertEqual(loaded.elements,elements)
+        saved=target.read_bytes()
+        loaded.kerf_mm=-.1
+        self.assertFalse(self.engine.save_scene_project(target,elements,assets,"original"))
+        self.assertEqual(target.read_bytes(),saved)
+        loaded.kerf_mm=0
+        self.assertTrue(self.engine.save_project(target))
+        data=json.loads(target.read_text())
+        self.assertEqual(data["version"],2)
+        self.assertNotIn("kerf_mm",data["project"])
+        self.assertEqual(self.engine.load_project(target).kerf_mm,0)
+        data["version"]=3
+        target.write_text(json.dumps(data))
+        self.assertIsNone(self.engine.load_project(target))

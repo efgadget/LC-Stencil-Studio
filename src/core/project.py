@@ -21,6 +21,7 @@ class Project:
     elements: list = field(default_factory=list)
     assets: dict = field(default_factory=dict)
     selected_element_id: str | None = None
+    kerf_mm: float = 0.0
 
     def add_layer(self, layer):
         self.layers.append(layer)

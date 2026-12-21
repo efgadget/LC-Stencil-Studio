@@ -28,6 +28,7 @@ class ExportDesign:
     width: float
     height: float
     layers: tuple
+    kerf_mm: float = 0.0
 
     @property
     def contour_count(self):
@@ -44,6 +45,10 @@ class ExportDesign:
         if any(layer.operation == "engrave" for layer in self.layers):
             result.append("Incisione lineare (blu): imposta la lavorazione nel software laser. "
                           "Questo file non contiene potenza, velocità o modalità macchina.")
+        if self.kerf_mm:
+            result.append(f"Kerf già applicato al taglio: {self.kerf_mm:g} mm "
+                          f"(offset {self.kerf_mm/2:g} mm). Non applicare una seconda compensazione "
+                          "nel programma laser. Controlla dettagli sottili e angoli prima della lavorazione.")
         return result
 
 
@@ -98,6 +103,8 @@ def _svg(design):
                                "width": _number(design.width)+"mm",
                                "height": _number(design.height)+"mm",
                                "viewBox": f"0 0 {_number(design.width)} {_number(design.height)}"})
+    if design.kerf_mm:
+        root.set("data-kerf-mm",_number(design.kerf_mm))
     for index, layer in enumerate(design.layers, 1):
         group = ET.SubElement(root, "g", {"id": f"layer-{index}", "fill": "none",
                                         "stroke": OPERATION_COLORS[layer.operation], "stroke-width": "0.1",
@@ -126,6 +133,8 @@ def _dxf(design):
     names = [_dxf_layer_name(i, ('TAGLIO' if layer.operation == 'cut' else 'INCISIONE') + '_' +
                              (layer.group+'_' if layer.group else '') + layer.name)
              for i,layer in enumerate(design.layers, 1)]
+    if design.kerf_mm:
+        add((999,"LC Stencil Studio: kerf compensated "+_number(design.kerf_mm)+" mm; do not compensate again"))
     add((0,"SECTION"),(2,"HEADER"),(9,"$ACADVER"),(1,"AC1015"),
         (9,"$INSUNITS"),(70,4),(9,"$MEASUREMENT"),(70,1),
         (9,"$LUNITS"),(70,2),(0,"ENDSEC"))

@@ -1066,3 +1066,78 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertEqual(engine.records[1].item._vector_item.pen().color().name(),"#0000ff")
         self.assertTrue(engine.active.layer.locked)
         self.assertFalse(self.window.operation_combo.isEnabled())
+
+    def test_kerf_preview_export_persistence_and_no_mutation(self):
+        from ui.dialogs.kerf_dialog import KerfDialog
+        from engine.export_engine import collect_design
+        from core.kerf import compensate_design
+        from core.vector_export import SVG_NS
+        import xml.etree.ElementTree as ET
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        record=self._auto_vector()
+        self.assertTrue(canvas.set_selected_geometry(width=120,height=90,rotation=90,lock_aspect=False))
+        original=collect_design(canvas)
+        saved=engine.snapshot(canvas.get_item_geometry)
+        def preview(dialog):
+            dialog.kerf.setValue(.5)
+            self.assertFalse(dialog.apply_button.isEnabled())
+            self.assertTrue(dialog.calculate_preview())
+            self.assertTrue(dialog.apply_button.isEnabled())
+            self.assertEqual(dialog.preview,compensate_design(original,.5))
+            dialog.accept()
+            return dialog.result()
+        with patch.object(KerfDialog,"exec",new=preview):
+            self.assertTrue(self.window.edit_kerf())
+        self.assertEqual(self.window.project.kerf_mm,.5)
+        self.assertTrue(self.window.project.modified)
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),saved)
+        target=self.root/"compensated.svg"
+        with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Yes) as confirm,patch.object(
+                QFileDialog,"getSaveFileName",return_value=(str(target),"")):
+            self.assertTrue(self.window.export_svg())
+            self.assertIn("Kerf già applicato",confirm.call_args.args[2])
+        root=ET.parse(target).getroot()
+        self.assertEqual(root.attrib["data-kerf-mm"],"0.5")
+        self.assertTrue(root.findall(f".//{{{SVG_NS}}}path"))
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),saved)
+        self.assertEqual(collect_design(canvas),original)
+        target=self.root/"kerf.lcs"
+        self.assertTrue(self.window._save_to(str(target)))
+        self.image.unlink()
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(target),"")):
+            self.window.open_project()
+        self.assertEqual(self.window.project.kerf_mm,.5)
+        self.assertEqual(collect_design(canvas),original)
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),saved)
+
+    def test_kerf_invalid_preview_cancel_and_export_block(self):
+        from ui.dialogs.kerf_dialog import KerfDialog
+        from engine.export_engine import collect_design
+        record=self._auto_vector()
+        canvas=self.window.canvas
+        self.assertTrue(canvas.set_selected_geometry(width=3,height=3))
+        dialog=KerfDialog(collect_design(canvas),0,parent=self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.kerf.setValue(5)
+        self.assertFalse(dialog.calculate_preview())
+        self.assertFalse(dialog.apply_button.isEnabled())
+        self.assertIn("kerf",dialog.status.text())
+        dialog.accept()
+        self.assertNotEqual(dialog.result(),QDialog.DialogCode.Accepted)
+        self.window.project.kerf_mm=5 # from a prior valid design; current scale makes it invalid.
+        target=self.root/"must-not-overwrite.svg"
+        target.write_bytes(b"prior")
+        with patch.object(QMessageBox,"warning") as warn,patch.object(
+                QFileDialog,"getSaveFileName",return_value=(str(target),"")) as save:
+            self.assertFalse(self.window.export_svg())
+            self.assertTrue(warn.called)
+            self.assertFalse(save.called)
+        self.assertEqual(target.read_bytes(),b"prior")
+        def disable(dialog):
+            dialog.kerf.setValue(0)
+            dialog.accept()
+            return dialog.result()
+        with patch.object(KerfDialog,"exec",new=disable):
+            self.assertTrue(self.window.edit_kerf())
+        self.assertEqual(self.window.project.kerf_mm,0)

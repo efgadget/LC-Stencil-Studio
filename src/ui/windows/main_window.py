@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.8-dev
+Release 0.9.9-dev
 """
 
 from pathlib import Path
@@ -21,6 +21,8 @@ from ui.dialogs.bridge_editor_dialog import BridgeEditorDialog
 from core.bridge_editing import parse_bridges
 from ui.dialogs.new_project_dialog import NewProjectDialog
 from ui.dialogs.group_dialog import GroupDialog
+from ui.dialogs.kerf_dialog import KerfDialog
+from core.kerf import compensate_design
 from core.layers import OPERATIONS
 from engine.document_engine import DocumentEngine
 from engine.export_engine import collect_design
@@ -63,6 +65,9 @@ class MainWindow(QMainWindow):
         action_import.triggered.connect(self.import_image)
         file_menu.addAction(action_import)
         export_menu = file_menu.addMenu("Esporta tracciati")
+        self.kerf_action = export_menu.addAction("Compensazione kerf…")
+        self.kerf_action.triggered.connect(self.edit_kerf)
+        export_menu.addSeparator()
         self.export_svg_action = export_menu.addAction("SVG (.svg)")
         self.export_svg_action.triggered.connect(self.export_svg)
         self.export_dxf_action = export_menu.addAction("DXF (.dxf)")
@@ -220,6 +225,26 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "LC Stencil Studio", "Impossibile salvare il progetto.")
         return False
 
+    def edit_kerf(self):
+        design, error = None, ""
+        try:
+            if self.processing_panel.has_pending() or self.vector_panel.has_pending():
+                raise ValueError("Attendi il completamento delle anteprime e dei tracciati.")
+            design = collect_design(self.canvas)
+        except ValueError as exc:
+            error=str(exc)
+        dialog=KerfDialog(design,self.project.kerf_mm,error,self)
+        if dialog.exec()!=dialog.DialogCode.Accepted:
+            return False
+        value=dialog.kerf.value()
+        if value and (dialog.preview is None or dialog.preview_value!=value):
+            return False
+        if self.project.kerf_mm!=value:
+            self.project.kerf_mm=value
+            self.document.set_modified(True)
+        self.statusBar().showMessage(f"Kerf impostato: {value:g} mm",5000)
+        return True
+
     def export_svg(self):
         return self._export_vectors("svg")
 
@@ -232,7 +257,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, title, "Attendi il completamento delle anteprime e dei tracciati.")
             return False
         try:
-            design = collect_design(self.canvas)
+            design = compensate_design(collect_design(self.canvas),self.project.kerf_mm)
             if design.warnings:
                 answer = QMessageBox.question(
                     self, title, "\n\n".join(design.warnings) +
