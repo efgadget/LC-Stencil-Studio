@@ -61,3 +61,6 @@ Distribuzione desktop: configurare `STENCIL_PORTAL_URL` con l'origine HTTPS prim
 - Verificare accesso amministrativo, scadenze, login contemporanei, indisponibilità server e prova su dispositivo reale.
 - Valutare protezioni aggiuntive per l'amministratore, ad esempio secondo fattore e credenziale dedicata; non riusare password tra servizi.
 - Migrazioni DB versionate prima di successivi aggiornamenti dello schema.
+
+## Certificato PostgreSQL Supabase
+Per il session pooler del progetto, usare `sslmode=verify-full&sslrootcert=certs%2Fsupabase-prod-ca-2021.crt` nella variabile DATABASE_URL (root directory `portal`). Il certificato pubblico Supabase Root 2021 CA è distribuito dal fornitore su https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt; fingerprint SHA-256 `80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA`. Monitorare eventuale rotazione/aggiornamento della CA. Il certificato non contiene chiavi private.
