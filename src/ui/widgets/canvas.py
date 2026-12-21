@@ -1,8 +1,10 @@
 """
 LC Stencil Studio
 Canvas Widget
-Release 0.9.0-dev
+Release 0.9.1-dev
 """
+
+import math
 
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene
 from PySide6.QtGui import QPainter, QBrush, QColor, QTransform
@@ -37,6 +39,7 @@ class Canvas(QGraphicsView):
         self._panning = False
         self._last_pos = QPoint()
         self.canvas_engine.draw_project(project)
+        self.scene.selectionChanged.connect(self.update_selection)
 
     def reset_for_project(self, project):
         self.selection_overlay = None
@@ -49,28 +52,70 @@ class Canvas(QGraphicsView):
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.canvas_engine.draw_project(project)
 
+    def _remove_selection_overlay(self):
+        overlay = self.selection_overlay
+        self.selection_overlay = None
+        if overlay is not None:
+            overlay.setParentItem(None)
+            if overlay.scene() is self.scene:
+                self.scene.removeItem(overlay)
+
     def selected_item(self):
-        selected = self.scene.selectedItems()
-        return selected[0] if selected else None
+        return next((item for item in self.scene.selectedItems()
+                     if self.image_engine.record_for(item) is not None), None)
 
     def update_selection(self):
-        selected = self.scene.selectedItems()
-        if not selected:
-            if self.selection_overlay:
-                self.selection_overlay.setVisible(False)
-            self.current_selected_item = None
+        item = self.selected_item()
+        self.image_engine.set_active(item)
+        if item is self.current_selected_item and self.selection_overlay is not None:
             return
-        item = selected[0]
-        if item == self.current_selected_item:
-            return
+        self._remove_selection_overlay()
         self.current_selected_item = item
-        if self.selection_overlay:
-            self.scene.removeItem(self.selection_overlay)
-            self.selection_overlay = None
-        self.selection_overlay = SelectionOverlay(item)
-        self.selection_overlay.setParentItem(item)
-        self.selection_overlay.setVisible(True)
-        self.selection_overlay.update()
+        if item is not None:
+            self.selection_overlay = SelectionOverlay(item)
+            self.selection_overlay.setVisible(True)
+            self.selection_overlay.update()
+
+    def select_item(self, item):
+        self.scene.clearSelection()
+        if item is not None:
+            item.setSelected(True)
+        self.update_selection()
+
+    @staticmethod
+    def apply_item_geometry(item, geometry):
+        """Apply stored unrotated dimensions with rotation about image center."""
+        if not geometry:
+            return
+        rect = item.boundingRect()
+        current_transform = item.transform()
+        width = geometry.get("width", rect.width() * abs(current_transform.m11()))
+        height = geometry.get("height", rect.height() * abs(current_transform.m22()))
+        x = geometry.get("x", item.pos().x())
+        y = geometry.get("y", item.pos().y())
+        rotation = geometry.get("rotation", item.rotation())
+        values = [float(v) for v in (width, height, x, y, rotation)]
+        width, height, x, y, rotation = values
+        if not all(math.isfinite(v) for v in values) or min(width, height, rect.width(), rect.height()) <= 0:
+            raise ValueError("Geometria dell'immagine non valida")
+        transform = QTransform()
+        transform.scale(width / rect.width(), height / rect.height())
+        item.setTransform(transform)
+        item.setTransformOriginPoint(rect.center())
+        item.setRotation(rotation)
+        item.setPos(x, y)
+
+    def restore_project(self, project, prepared):
+        """Use only previously decoded records; the engine instance stays stable."""
+        self.reset_for_project(project)
+        selected = prepared.image_item
+        self.image_engine.adopt(prepared)
+        self.select_item(selected)
+        self.geometryChanged.emit()
+
+    def material_rect(self):
+        item = self.canvas_engine.material_item
+        return item.mapRectToScene(item.rect()) if item is not None else None
 
     def get_selected_geometry(self):
         return self.get_item_geometry(self.selected_item())
@@ -105,17 +150,14 @@ class Canvas(QGraphicsView):
                 height = width / ratio
             else:
                 width = height * ratio
-        sx = max(width / max(rect.width(), 0.001), 0.001)
-        sy = max(height / max(rect.height(), 0.001), 0.001)
-        transform = QTransform()
-        transform.scale(sx, sy)
-        item.setTransform(transform)
-        if x is not None or y is not None:
-            item.setPos(current["x"] if x is None else x,
-                        current["y"] if y is None else y)
-        if rotation is not None:
-            item.setTransformOriginPoint(rect.center())
-            item.setRotation(rotation)
+        try:
+            self.apply_item_geometry(
+                item, {"width": width, "height": height,
+                       "x": current["x"] if x is None else x,
+                       "y": current["y"] if y is None else y,
+                       "rotation": current["rotation"] if rotation is None else rotation})
+        except (ValueError, TypeError):
+            return False
         if self.selection_overlay:
             self.selection_overlay.update()
         self.project.modified = True
@@ -126,7 +168,9 @@ class Canvas(QGraphicsView):
         item = self.selected_item()
         if item is None:
             return False
-        material_rect = self.scene.itemsBoundingRect()
+        material_rect = self.material_rect()
+        if material_rect is None:
+            return False
         item_rect = item.sceneBoundingRect()
         delta = material_rect.center() - item_rect.center()
         item.setPos(item.pos() + delta)
@@ -151,60 +195,46 @@ class Canvas(QGraphicsView):
         item = self.selected_item()
         if item is None:
             return False
-        deleting_main_image = item is self.image_engine.image_item
-        if self.selection_overlay:
-            self.selection_overlay.setParentItem(None)
-            self.scene.removeItem(self.selection_overlay)
-            self.selection_overlay = None
-        self.scene.removeItem(item)
-        if deleting_main_image:
-            self.image_engine.reset_state()
-            self.project.image_path = ""
-            self.project.image_geometry = {}
-            self.project.stencil_preview = {}
+        self._remove_selection_overlay()
         self.current_selected_item = None
+        if not self.image_engine.remove(item):
+            return False
+        self.update_selection()
         self.project.modified = True
         self.geometryChanged.emit()
         return True
 
     def duplicate_selected(self):
         item = self.selected_item()
-        if item is None or not hasattr(item, "pixmap"):
+        if item is None:
             return False
-        from ui.widgets.resize_pixmap_item import ResizablePixmapItem
-        clone = ResizablePixmapItem(item.pixmap())
-        clone.setTransform(item.transform())
-        clone.setRotation(item.rotation())
-        clone.setTransformOriginPoint(item.transformOriginPoint())
-        clone.setPos(item.pos().x() + 10, item.pos().y() + 10)
-        self.scene.addItem(clone)
-        item.setSelected(False)
-        clone.setSelected(True)
-        self.current_selected_item = None
-        self.update_selection()
+        clone = self.image_engine.duplicate(item)
+        if clone is None:
+            return False
+        self.select_item(clone.item)
         self.project.modified = True
         self.geometryChanged.emit()
         return True
 
     def fit_selected_to_material(self):
         item = self.selected_item()
-        if item is None:
+        material_rect = self.material_rect()
+        if item is None or material_rect is None:
             return False
-        rect = item.boundingRect()
-        if rect.width() <= 0 or rect.height() <= 0:
+        bounds = item.sceneBoundingRect()
+        if min(bounds.width(), bounds.height(), material_rect.width(), material_rect.height()) <= 0:
             return False
-        target_w = float(self.project.material.width)
-        target_h = float(self.project.material.height)
-        scale = min(target_w / rect.width(), target_h / rect.height())
+        # Fit the rotated bounding rectangle while keeping the current aspect
+        # and rotation. An oversized grid or another artwork cannot affect it.
+        ratio = min(material_rect.width() / bounds.width(),
+                    material_rect.height() / bounds.height())
+        current = item.transform()
         transform = QTransform()
-        transform.scale(scale, scale)
+        transform.scale(abs(current.m11()) * ratio, abs(current.m22()) * ratio)
         item.setTransform(transform)
-        item.setRotation(0)
         self.center_selected()
         if self.selection_overlay:
             self.selection_overlay.update()
-        self.project.modified = True
-        self.geometryChanged.emit()
         return True
 
     def mousePressEvent(self, event):
@@ -250,20 +280,20 @@ class Canvas(QGraphicsView):
         self.scale(factor, factor)
 
     def fit_material(self):
+        material_rect = self.material_rect()
+        if material_rect is None:
+            return False
         self.resetTransform()
         self.viewport_state.reset()
-        self.fitInView(self.scene.itemsBoundingRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        self.fitInView(material_rect, Qt.AspectRatioMode.KeepAspectRatio)
+        self.centerOn(material_rect.center())
+        return True
 
     def import_image(self, filename):
         result = self.image_engine.load_image(filename)
-        if result and self.image_engine.image_item:
-            self.selection_overlay = None
-            self.current_selected_item = None
-            self.project.image_path = self.image_engine.image_path
-            self.project.image_geometry = {}
-            self.project.stencil_preview = {}
-            self.image_engine.image_item.setSelected(True)
-            self.update_selection()
+        if result:
+            item = self.image_engine.image_item
+            self.select_item(item)
             self.project.modified = True
             self.geometryChanged.emit()
         return result

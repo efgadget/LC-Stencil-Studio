@@ -1,5 +1,7 @@
 # LC Stencil Studio 0.9.0-dev – Integrazione
 
+Nota: documento storico del checkpoint iniziale. Per gli aggiornamenti su centratura e progetti portatili vedere [0.9.1-dev](PORTABLE_PROJECTS_0.9.1.md).
+
 Questa versione riunisce `fix/0.8.0-hard-control` (CAD, salvataggio LCS)
 e `feature/stencil-processing-0.7` (conversione binaria e anteprima ponticelli 0.7.2).
 Il checkpoint `stable/0.8.0-checkpoint` rimane immutato.

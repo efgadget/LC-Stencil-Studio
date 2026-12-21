@@ -17,6 +17,10 @@ class Project:
     image_path: str = ""
     image_geometry: dict = field(default_factory=dict)
     stencil_preview: dict = field(default_factory=dict)
+    format_version: int = 2
+    elements: list = field(default_factory=list)
+    assets: dict = field(default_factory=dict)
+    selected_element_id: str | None = None
 
     def add_layer(self, layer):
         self.layers.append(layer)

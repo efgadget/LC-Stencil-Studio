@@ -1,21 +1,24 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.0-dev
+Release 0.9.1-dev
 """
+
+from pathlib import Path
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QListWidget, QHBoxLayout, QVBoxLayout, QFormLayout,
     QToolBar, QStatusBar, QFileDialog, QDoubleSpinBox, QCheckBox, QPushButton,
-    QGroupBox, QMessageBox, QInputDialog
+    QGroupBox, QMessageBox, QInputDialog, QListWidgetItem, QLabel
 )
 from PySide6.QtGui import QAction
+from PySide6.QtCore import Qt
 
 from ui.widgets.canvas import Canvas
 from ui.dialogs.new_project_dialog import NewProjectDialog
 from engine.document_engine import DocumentEngine
 from core.version import APP_VERSION
-from ui.widgets.resize_pixmap_item import ResizablePixmapItem
+from engine.image_engine import ImageEngine
 
 
 class MainWindow(QMainWindow):
@@ -26,6 +29,7 @@ class MainWindow(QMainWindow):
         self.document.set_project(project)
         self.project = project
         self._updating_properties = False
+        self._element_signature = None
         self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {project.name}")
         self.resize(1600, 900)
         self.create_menu()
@@ -121,7 +125,7 @@ class MainWindow(QMainWindow):
         self.document.set_project(self.project)
         self.canvas.reset_for_project(self.project)
         self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {self.project.name}")
-        self.clear_properties()
+        self.refresh_properties()
         self.statusBar().showMessage("Nuovo progetto creato", 3000)
 
     def open_project(self):
@@ -130,41 +134,46 @@ class MainWindow(QMainWindow):
         filename, _ = QFileDialog.getOpenFileName(self, "Apri progetto", "", "LC Stencil Studio (*.lcs)")
         if not filename:
             return
-        project = self.document.load_project(filename)
+        project = self.document.load_project(filename, commit=False)
         if project is None:
-            QMessageBox.warning(self, "LC Stencil Studio", "Impossibile aprire il progetto.")
+            QMessageBox.warning(self, "LC Stencil Studio", "Progetto non valido o danneggiato.")
             return
+        legacy = project.format_version == 1
+        legacy_filename = None
+        if legacy and project.image_path:
+            candidate = Path(project.image_path)
+            if not candidate.is_absolute():
+                candidate = Path(filename).parent / candidate
+            if candidate.is_file():
+                legacy_filename = str(candidate)
+            else:
+                QMessageBox.information(
+                    self, "Progetto precedente",
+                    "Il progetto precedente contiene un collegamento esterno non disponibile. "
+                    "Scegli l'immagine originale per recuperarlo; annullando non verrà cambiato il progetto corrente.")
+                legacy_filename, _ = QFileDialog.getOpenFileName(
+                    self, "Ritrova immagine originale", "", "Immagini (*.png *.jpg *.jpeg *.bmp)")
+                if not legacy_filename:
+                    return
+        try:
+            prepared = ImageEngine.prepare_project(
+                project, self.canvas.apply_item_geometry, legacy_filename)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, OverflowError) as exc:
+            QMessageBox.warning(self, "LC Stencil Studio", f"Impossibile aprire il progetto: {exc}")
+            return
+        # Only commit after every asset and preview has been decoded successfully.
         self.project = project
         self.document.set_project(project)
-        self.canvas.reset_for_project(project)
-        if project.image_path:
-            # Import normally clears processing metadata. Capture the saved
-            # settings before import so opening a project can replay them.
-            g = dict(project.image_geometry)
-            preview = dict(project.stencil_preview)
-            image_path = project.image_path
-            if self.canvas.import_image(image_path):
-                if g:
-                    self.canvas.set_selected_geometry(
-                        x=g.get("x"), y=g.get("y"), width=g.get("width"),
-                        height=g.get("height"), rotation=g.get("rotation", 0),
-                        lock_aspect=False,
-                    )
-                try:
-                    self.canvas.image_engine.restore_preview(preview)
-                    project.stencil_preview = self.canvas.image_engine.preview_state()
-                except (ValueError, KeyError, TypeError) as exc:
-                    project.stencil_preview = preview
-                    QMessageBox.warning(self, "Anteprima stencil",
-                                        f"Anteprima non ripristinata: {exc}")
-            else:
-                QMessageBox.warning(self, "Immagine mancante",
-                                    "L'immagine originale non è disponibile. "
-                                    "Il riferimento nel progetto viene conservato.")
+        self.canvas.restore_project(project, prepared)
         project.modified = False
+        if legacy:
+            # First Save prompts for a destination (v2 is not readable by older builds).
+            project.file_path = ""
         self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {project.name}")
         self.refresh_properties()
-        self.statusBar().showMessage("Progetto aperto", 3000)
+        message = ("Progetto precedente aperto: salva in un nuovo file LCS con immagini incorporate"
+                   if legacy else "Progetto aperto")
+        self.statusBar().showMessage(message, 5000)
 
     def save_project(self):
         if not self.project.file_path:
@@ -178,25 +187,9 @@ class MainWindow(QMainWindow):
         return self._save_to(filename)
 
     def _save_to(self, filename):
-        engine = self.canvas.image_engine
-        items = [item for item in self.canvas.scene.items()
-                 if isinstance(item, ResizablePixmapItem)]
-        if any(item is not engine.image_item for item in items):
-            choice = QMessageBox.warning(
-                self, "Salvataggio elementi duplicati",
-                "Il formato attuale salva solo l'immagine principale. "
-                "Gli elementi duplicati non saranno salvati. Continuare?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
-            if choice != QMessageBox.StandardButton.Yes:
-                return False
-        geometry = (self.canvas.get_item_geometry(engine.image_item)
-                    if engine.has_image() else self.project.image_geometry)
-        image_path = engine.image_path if engine.has_image() else self.project.image_path
-        preview = engine.preview_state() if engine.has_image() else self.project.stencil_preview
-        ok = self.document.save_project(filename, image_path=image_path,
-                                        image_geometry=geometry, stencil_preview=preview)
+        elements, assets, selected_id = self.canvas.image_engine.snapshot(
+            self.canvas.get_item_geometry)
+        ok = self.document.save_scene_project(filename, elements, assets, selected_id)
         if ok:
             # DocumentEngine may normalize the filename (for example adding .lcs).
             # Keep MainWindow bound to the exact same Project instance/path so that
@@ -220,20 +213,18 @@ class MainWindow(QMainWindow):
             return
         result = self.canvas.import_image(filename)
         if result:
-            self.project.image_path = filename
             self.refresh_properties()
             self.statusBar().showMessage("Immagine importata", 3000)
         else:
             self.statusBar().showMessage("Errore importazione immagine", 3000)
 
     def _mark_preview_changed(self):
-        self.project.stencil_preview = self.canvas.image_engine.preview_state()
         self.document.set_modified(True)
 
     def convert_to_stencil_preview(self):
         engine = self.canvas.image_engine
         if not engine.has_image():
-            QMessageBox.information(self, "Stencil", "Importa prima un'immagine.")
+            QMessageBox.information(self, "Stencil", "Seleziona o importa un'immagine.")
             return
         value, accepted = QInputDialog.getInt(
             self, "Conversione bianco e nero",
@@ -258,7 +249,7 @@ class MainWindow(QMainWindow):
     def preview_auto_bridges(self):
         engine = self.canvas.image_engine
         if not engine.has_image():
-            QMessageBox.information(self, "Ponticelli", "Importa prima un'immagine.")
+            QMessageBox.information(self, "Ponticelli", "Seleziona o importa un'immagine.")
             return
         # The existing raster bridge engine uses a single pixel width.
         # Reject non-uniform image scaling instead of misrepresenting mm.
@@ -323,7 +314,16 @@ class MainWindow(QMainWindow):
 
     def create_ui(self):
         central = QWidget(); self.setCentralWidget(central); layout = QHBoxLayout(central)
-        left = QListWidget(); left.addItems(["Progetti", "Livelli", "Materiali", "Preset"]); left.setMaximumWidth(220)
+        left_container = QWidget(); left_container.setMaximumWidth(250)
+        left_layout = QVBoxLayout(left_container)
+        left = QListWidget(); left.addItems(["Progetti", "Livelli", "Materiali", "Preset"])
+        left.setMaximumHeight(115)
+        left_layout.addWidget(left)
+        self.elements_label = QLabel("Elementi (0)")
+        left_layout.addWidget(self.elements_label)
+        self.elements_list = QListWidget()
+        self.elements_list.currentItemChanged.connect(self.select_list_element)
+        left_layout.addWidget(self.elements_list, 1)
         self.canvas = Canvas(self.project)
         self.canvas.scene.selectionChanged.connect(self.refresh_properties)
         self.canvas.geometryChanged.connect(self.refresh_properties)
@@ -337,7 +337,35 @@ class MainWindow(QMainWindow):
         actions = QGroupBox("Azioni"); actions_layout = QVBoxLayout(actions)
         for text, slot in [("Centra sul materiale", self.center_selected), ("Adatta al materiale", self.fit_selected), ("Duplica", self.duplicate_selected), ("Reset trasformazioni", self.reset_selected), ("Elimina", self.delete_selected)]:
             btn = QPushButton(text); btn.clicked.connect(slot); actions_layout.addWidget(btn)
-        right_layout.addWidget(actions); right_layout.addStretch(); layout.addWidget(left); layout.addWidget(self.canvas, 1); layout.addWidget(right_container)
+        right_layout.addWidget(actions); right_layout.addStretch(); layout.addWidget(left_container); layout.addWidget(self.canvas, 1); layout.addWidget(right_container)
+
+    def refresh_elements(self):
+        records = self.canvas.image_engine.records
+        active = self.canvas.image_engine.active
+        signature = tuple((record.id, record.source_name) for record in records)
+        self.elements_list.blockSignals(True)
+        try:
+            if signature != self._element_signature:
+                self.elements_list.clear()
+                for index, record in enumerate(records, start=1):
+                    item = QListWidgetItem(f"{index}. {record.source_name or 'Immagine'}")
+                    item.setData(Qt.ItemDataRole.UserRole, record.id)
+                    self.elements_list.addItem(item)
+                self._element_signature = signature
+            row = next((i for i, record in enumerate(records) if record is active), -1)
+            self.elements_list.setCurrentRow(row)
+            self.elements_label.setText(f"Elementi ({len(records)})")
+        finally:
+            self.elements_list.blockSignals(False)
+
+    def select_list_element(self, current, previous):
+        if current is None:
+            self.canvas.select_item(None)
+            return
+        identity = current.data(Qt.ItemDataRole.UserRole)
+        record = next((r for r in self.canvas.image_engine.records if r.id == identity), None)
+        if record is not None:
+            self.canvas.select_item(record.item)
 
     def clear_properties(self):
         self._updating_properties = True
@@ -345,6 +373,7 @@ class MainWindow(QMainWindow):
         self._updating_properties = False
 
     def refresh_properties(self):
+        self.refresh_elements()
         geometry = self.canvas.get_selected_geometry()
         if not geometry: self.clear_properties(); return
         self._updating_properties = True
@@ -363,7 +392,7 @@ class MainWindow(QMainWindow):
         if self.canvas.duplicate_selected(): self.refresh_properties(); self.statusBar().showMessage("Elemento duplicato", 2000)
 
     def delete_selected(self):
-        if self.canvas.delete_selected(): self.clear_properties(); self.statusBar().showMessage("Elemento eliminato", 2000)
+        if self.canvas.delete_selected(): self.refresh_properties(); self.statusBar().showMessage("Elemento eliminato", 2000)
 
     def reset_selected(self):
         if self.canvas.reset_selected_transform(): self.refresh_properties(); self.statusBar().showMessage("Trasformazioni ripristinate", 2000)
