@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Stencil Studio">
+  <rect x="0" y="0" width="512" height="512" rx="108" fill="#10263d"/>
+  <path d="M329 158H223C185 158 166 179 166 212C166 237 183 251 215 251H237" fill="none" stroke="#2ccbc2" stroke-width="56" stroke-linecap="butt" stroke-linejoin="round"/>
+  <path d="M275 261H297C329 261 346 275 346 300C346 333 327 354 289 354H183" fill="none" stroke="#edf9fb" stroke-width="56" stroke-linecap="butt" stroke-linejoin="round"/>
+  <path d="M370 100L378 122L400 130L378 138L370 160L362 138L340 130L362 122Z" fill="#f1bb63"/>
+</svg>

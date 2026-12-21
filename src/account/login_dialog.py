@@ -1,8 +1,9 @@
 """Desktop login and periodic license validation without persisting passwords."""
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-from PySide6.QtCore import QTimer,QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QTimer,QUrl,Qt
+from PySide6.QtGui import QDesktopServices,QPixmap
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QLabel,QLineEdit,QPushButton,
                                QHBoxLayout)
 from account.client import PortalClient,AccessError,normalize_portal
@@ -22,7 +23,15 @@ class LoginDialog(QDialog):
         layout=QVBoxLayout(self)
         title=QLabel("STENCIL STUDIO")
         title.setStyleSheet("font-size:24px;font-weight:800;color:#10263d")
-        layout.addWidget(title)
+        heading=QHBoxLayout()
+        logo=QLabel()
+        pixmap=QPixmap(str(Path(__file__).resolve().parents[1]/"resources"/"stencil-logo.png"))
+        logo.setPixmap(pixmap.scaled(54,54,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+        logo.setAccessibleName("Logo Stencil Studio")
+        heading.addWidget(logo)
+        heading.addWidget(title)
+        heading.addStretch()
+        layout.addLayout(heading)
         layout.addWidget(QLabel("Accedi con il tuo account e la licenza attiva."))
         for label in ("Indirizzo portale","Email / Username amministratore","Password"):
             layout.addWidget(QLabel(label))
@@ -74,7 +83,7 @@ class LoginDialog(QDialog):
         except AccessError as exc:
             self.status.setText(str(exc))
             return
-        self.status.setText("Verifica credenziali e licenza…")
+        self.status.setText("Verifica credenziali e licenza… Il primo avvio può richiedere qualche secondo.")
         for control in (self.submit,self.cancel,self.portal,self.url,self.identity,self.password):
             control.setEnabled(False)
         self.future=self.executor.submit(client.login,self.identity.text(),self.password.text())

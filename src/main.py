@@ -1,7 +1,9 @@
 import sys
 import os
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QIcon
 
 from ui.windows.main_window import MainWindow
 from account.login_dialog import LoginDialog, SessionGuard
@@ -25,6 +27,7 @@ def main():
         return self_test()
 
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent/"resources"/"stencil.ico")))
 
     login = LoginDialog()
     if login.exec() != login.DialogCode.Accepted:
@@ -60,6 +63,10 @@ def self_test():
     from account.config import PORTAL_URL, portal_settings
     from shapely.geometry import Point
     app = QApplication.instance() or QApplication([])
+    icon=QIcon(str(Path(__file__).resolve().parent/"resources"/"stencil.ico"))
+    if icon.isNull():
+        return 4
+    app.setWindowIcon(icon)
     library = MaterialLibrary()
     if not library.materials or Point(0, 0).buffer(1).area <= 0:
         return 2

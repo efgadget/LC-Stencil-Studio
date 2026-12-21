@@ -286,6 +286,16 @@ def create_app(config=None):
             flash(error,"error")
         return render_template("login.html",admin=admin)
 
+    @app.get("/manifest.webmanifest")
+    def web_manifest():
+        response=app.send_static_file("manifest.webmanifest")
+        response.mimetype="application/manifest+json"
+        return response
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return app.send_static_file("brand/favicon.ico")
+
     @app.get("/health")
     def health():
         g.db.execute(text("SELECT 1"))

@@ -66,6 +66,28 @@ class PortalTests(unittest.TestCase):
     def api_check(self,token,action="check"):
         return self.client.post("/api/v1/editor/"+action,json={},headers={"Authorization":"Bearer "+token})
 
+    def test_branding_and_installable_manifest(self):
+        for path in ("/login", "/admin/login"):
+            page=self.client.get(path)
+            self.assertEqual(page.status_code,200)
+            for marker in (b'rel="manifest"',b'brand/apple-touch-icon.png',b'brand/icon-192.png',b'brand/favicon.ico'):
+                self.assertIn(marker,page.data)
+        response=self.client.get("/manifest.webmanifest")
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.mimetype,"application/manifest+json")
+        import json,struct
+        manifest=json.loads(response.data)
+        self.assertEqual(manifest["start_url"],"/login")
+        self.assertEqual(manifest["display"],"standalone")
+        self.assertEqual(manifest["scope"],"/")
+        for icon in manifest["icons"]:
+            image=self.client.get(icon["src"])
+            self.assertEqual(image.status_code,200)
+            self.assertEqual(image.mimetype,"image/png")
+            width,height=struct.unpack(">II",image.data[16:24])
+            self.assertEqual(icon["sizes"],f"{width}x{height}")
+        self.assertEqual(self.client.get("/favicon.ico").status_code,200)
+
     def test_registration_verification_licensing_and_revocation(self):
         link=self.register(verify=False)
         self.assertEqual(self.api_login().status_code,403)

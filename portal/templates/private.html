@@ -2,10 +2,10 @@
 {% block body_class %}private-body{% endblock %}
 {% block content %}
 {% set user=current_account() %}
-<header class="mobile-header"><a class="brand" href="{{ url_for('admin_dashboard' if user.role=='admin' else 'dashboard') }}">STENCIL<span class="brand-accent">STUDIO</span></a><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="secondary">Esci</button></form></header>
+<header class="mobile-header"><a class="brand" href="{{ url_for('admin_dashboard' if user.role=='admin' else 'dashboard') }}"><img class="brand-logo" src="{{ url_for('static',filename='brand/icon-192.png') }}" width="52" height="52" alt=""><span>STENCIL<span class="brand-accent">STUDIO</span></span></a><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="secondary">Esci</button></form></header>
 <div class="private-layout">
 <aside class="sidebar">
- <a class="brand brand-light" href="{{ url_for('admin_dashboard' if user.role=='admin' else 'dashboard') }}"><span class="brand-mark"><i></i><i></i><i></i><i></i></span><span>STENCIL<span class="brand-accent">STUDIO</span><small>LC · Laser design</small></span></a>
+ <a class="brand brand-light" href="{{ url_for('admin_dashboard' if user.role=='admin' else 'dashboard') }}"><img class="brand-logo" src="{{ url_for('static',filename='brand/icon-192.png') }}" width="52" height="52" alt=""><span>STENCIL<span class="brand-accent">STUDIO</span><small>LC · Laser design</small></span></a>
  <nav aria-label="Menu">
  {% if user.role=='admin' %}<a class="nav-link" href="#panoramica">Dashboard</a><a class="nav-link" href="#utenti">Utenti e licenze</a><a class="nav-link" href="#editor">Editor Windows</a><a class="nav-link" href="#attivita">Registro attività</a>
  {% else %}<a class="nav-link" href="#panoramica">Dashboard</a><a class="nav-link" href="#licenza">La mia licenza</a><a class="nav-link" href="#editor">Editor Windows</a><a class="nav-link" href="#profilo">Il mio account</a>{% endif %}

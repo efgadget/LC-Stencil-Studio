@@ -61,7 +61,7 @@ class PortalClient:
             raise AccessError("Portale non raggiungibile. Verifica indirizzo e connessione.") from None
 
     def login(self,identity,password):
-        result=self._post("login",{"identity":identity,"password":password})
+        result=self._post("login",{"identity":identity,"password":password},timeout=50)
         if not isinstance(result.get("token"),str) or not result["token"]:
             raise AccessError("Il portale non ha restituito una sessione valida.")
         self.token=result["token"]
@@ -78,6 +78,6 @@ class PortalClient:
     def logout(self):
         if self.token:
             try:
-                self._post("logout",timeout=2)
+                self._post("logout",timeout=8)
             finally:
                 self.token=None
