@@ -114,12 +114,12 @@ class MainWindow(QMainWindow):
         fit_sel_action = QAction("Adatta selezione al materiale", self)
         fit_sel_action.triggered.connect(self.fit_selected)
         tools_menu.addAction(fit_sel_action)
-        help_menu = menubar.addMenu("Aiuto")
+        self.help_menu = menubar.addMenu("Aiuto")
         self.help_action = QAction("Guida rapida", self)
         self.help_action.setShortcut("F1")
         self.help_action.setToolTip("Aiuto: dall’immagine al file per il laser (F1)")
         self.help_action.triggered.connect(self.show_help)
-        help_menu.addAction(self.help_action)
+        self.help_menu.addAction(self.help_action)
 
     def show_help(self):
         HelpDialog(self).exec()

@@ -54,8 +54,8 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertIn(action, toolbar.actions())
         self.assertEqual(action.text(), "Aiuto")
         self.assertEqual(self.window.help_action.shortcut().toString(), "F1")
-        menus = [item.menu() for item in self.window.menuBar().actions()]
-        self.assertTrue(any(menu and self.window.help_action in menu.actions() for menu in menus))
+        self.assertIn(self.window.help_menu.menuAction(), self.window.menuBar().actions())
+        self.assertIn(self.window.help_action, self.window.help_menu.actions())
         before = self.window.project.modified
         shown = []
         def inspect(dialog):
