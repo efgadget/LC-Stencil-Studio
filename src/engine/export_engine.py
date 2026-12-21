@@ -8,7 +8,9 @@ def collect_design(canvas):
     material = canvas.material_rect()
     if material is None:
         raise ValueError("Nessun materiale attivo")
-    records = [r for r in canvas.image_engine.records if r.layer.visible]
+    records = [r for r in canvas.image_engine.records if r.layer.visible and r.layer.operation != "reference"]
+    if not records:
+        raise ValueError("Nessun livello visibile di taglio o incisione da esportare")
     missing = [r.layer.name for r in records
                if r.vector_result is None or not r.vector_result.contours]
     if missing:
@@ -29,5 +31,5 @@ def collect_design(canvas):
                 points.append((mapped.x()-material.left(), mapped.y()-material.top()))
             rings.append(tuple(points))
         layers.append(ExportLayer(record.layer.name, tuple(rings),
-                                  record.vector_result.point_contacts))
+                                  record.vector_result.point_contacts, record.layer.group, record.layer.operation))
     return prepare_design(material.width(), material.height(), layers)

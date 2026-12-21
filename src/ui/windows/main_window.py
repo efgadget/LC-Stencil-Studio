@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.7-dev
+Release 0.9.8-dev
 """
 
 from pathlib import Path
@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QListWidget, QHBoxLayout, QVBoxLayout, QFormLayout,
     QToolBar, QStatusBar, QFileDialog, QDoubleSpinBox, QCheckBox, QPushButton,
-    QGroupBox, QMessageBox, QInputDialog, QListWidgetItem, QLabel, QTabWidget, QScrollArea
+    QGroupBox, QMessageBox, QInputDialog, QListWidgetItem, QLabel, QTabWidget, QScrollArea, QComboBox, QMenu
 )
 from PySide6.QtGui import QAction
 from PySide6.QtCore import Qt
@@ -20,6 +20,8 @@ from ui.widgets.vector_panel import VectorPanel
 from ui.dialogs.bridge_editor_dialog import BridgeEditorDialog
 from core.bridge_editing import parse_bridges
 from ui.dialogs.new_project_dialog import NewProjectDialog
+from ui.dialogs.group_dialog import GroupDialog
+from core.layers import OPERATIONS
 from engine.document_engine import DocumentEngine
 from engine.export_engine import collect_design
 from core.vector_export import export_path, write_export
@@ -487,6 +489,37 @@ class MainWindow(QMainWindow):
         extreme_row.addWidget(self.top_layer_button)
         left_layout.addLayout(extreme_row)
         self.elements_list.itemDoubleClicked.connect(lambda *_: self.rename_layer())
+        organization = QGroupBox("Gruppi e lavorazioni")
+        org_layout = QVBoxLayout(organization)
+        self.operation_combo = QComboBox()
+        for key,label in OPERATIONS.items():
+            self.operation_combo.addItem(label,key)
+        self.operation_combo.currentIndexChanged.connect(self.change_operation)
+        org_layout.addWidget(QLabel("Lavorazione del livello"))
+        org_layout.addWidget(self.operation_combo)
+        self.group_label = QLabel("Nessun gruppo")
+        self.group_label.setWordWrap(True)
+        org_layout.addWidget(self.group_label)
+        self.group_button = QPushButton("Gestisci gruppo…")
+        self.group_button.clicked.connect(self.configure_group)
+        org_layout.addWidget(self.group_button)
+        self.group_actions_button = QPushButton("Azioni gruppo")
+        group_menu = QMenu(self.group_actions_button)
+        for text, action in [
+            ("Mostra tutti", lambda: self.change_group_state(visible=True)),
+            ("Nascondi tutti", lambda: self.change_group_state(visible=False)),
+            ("Blocca tutti", lambda: self.change_group_state(locked=True)),
+            ("Sblocca tutti", lambda: self.change_group_state(locked=False)),
+            ("Centra gruppo", self.center_group),
+            ("Sposta gruppo…", self.move_group),
+            ("Gruppo in fondo", lambda: self.canvas.order_active_group(False)),
+            ("Gruppo in cima", lambda: self.canvas.order_active_group(True)),
+            ("Sciogli gruppo", self.dissolve_group),
+        ]:
+            group_menu.addAction(text, action)
+        self.group_actions_button.setMenu(group_menu)
+        org_layout.addWidget(self.group_actions_button)
+        left_layout.addWidget(organization)
         self.canvas = Canvas(self.project)
         self.canvas.scene.selectionChanged.connect(self.refresh_properties)
         self.canvas.geometryChanged.connect(self.refresh_properties)
@@ -537,8 +570,11 @@ class MainWindow(QMainWindow):
                 self.elements_list.clear()
                 for index, record in enumerate(records, start=1):
                     tags = (" [nascosto]" if not record.layer.visible else "") + (" [bloccato]" if record.layer.locked else "")
-                    item = QListWidgetItem(f"{index}. {record.layer.name}{tags}")
-                    item.setToolTip(f"{record.layer.name}\nSorgente: {record.source_name}{tags}")
+                    group = f" — {record.layer.group}" if record.layer.group else ""
+                    item = QListWidgetItem(f"{index}. {record.layer.name} · {OPERATIONS[record.layer.operation]}{group}{tags}")
+                    item.setToolTip(f"{record.layer.name}\nSorgente: {record.source_name}\n"
+                                    f"Lavorazione: {OPERATIONS[record.layer.operation]}\n"
+                                    f"Gruppo: {record.layer.group or 'Nessuno'}{tags}")
                     item.setData(Qt.ItemDataRole.UserRole, record.id)
                     self.elements_list.addItem(item)
                 self._element_signature = signature
@@ -563,12 +599,82 @@ class MainWindow(QMainWindow):
         self.bottom_layer_button.setEnabled(index > 0)
         self.forward_layer_button.setEnabled(has_layer and index < len(records)-1)
         self.top_layer_button.setEnabled(has_layer and index < len(records)-1)
+        self.operation_combo.blockSignals(True)
+        try:
+            self.operation_combo.setCurrentIndex(self.operation_combo.findData(record.layer.operation) if has_layer else -1)
+        finally:
+            self.operation_combo.blockSignals(False)
+        self.operation_combo.setEnabled(bool(has_layer and not record.layer.locked))
+        self.group_button.setEnabled(has_layer)
+        group = record.layer.group if has_layer else ""
+        self.group_actions_button.setEnabled(bool(group))
+        members = self.canvas.image_engine.group_records(group)
+        self.group_label.setText(f"{group} ({len(members)} livelli)" if group else "Nessun gruppo")
         editable = bool(has_layer and record.editable)
         if hasattr(self, "cad_properties"):
             self.cad_properties.setEnabled(editable)
             self.cad_actions.setEnabled(editable)
         if hasattr(self, "bridge_editor_button"):
             self.bridge_editor_button.setEnabled(editable)
+
+    def change_operation(self, index):
+        operation = self.operation_combo.itemData(index)
+        if operation is None:
+            return
+        try:
+            self.canvas.change_active_layer(operation=operation)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Lavorazioni", str(exc))
+            self.refresh_layer_controls()
+
+    def configure_group(self):
+        record = self.canvas.image_engine.active
+        if record is None:
+            return
+        dialog = GroupDialog(self.canvas.image_engine.records, record, self)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        name, members = dialog.selection()
+        try:
+            self.canvas.configure_group(dialog.old_group, name, members)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Gruppi", str(exc))
+
+    def change_group_state(self, **changes):
+        record = self.canvas.image_engine.active
+        if record is None or not record.layer.group:
+            return False
+        members = self.canvas.image_engine.group_records(record.layer.group)
+        if any(self._layer_change_busy(r) for r in members):
+            return False
+        return self.canvas.change_active_group(**changes)
+
+    def dissolve_group(self):
+        # Dissolving only removes membership; no artwork is deleted.
+        return self.canvas.change_active_group(group="")
+
+    def center_group(self):
+        try:
+            return self.canvas.center_group()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Gruppi", str(exc))
+            return False
+
+    def move_group(self):
+        try:
+            self.canvas._editable_group()
+            dx, ok = QInputDialog.getDouble(self, "Sposta gruppo", "Spostamento X (mm):",
+                                           0, -100000, 100000, 2)
+            if not ok:
+                return False
+            dy, ok = QInputDialog.getDouble(self, "Sposta gruppo", "Spostamento Y (mm):",
+                                           0, -100000, 100000, 2)
+            if not ok:
+                return False
+            return self.canvas.translate_group(dx, dy)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Gruppi", str(exc))
+            return False
 
     def rename_layer(self):
         record = self.canvas.image_engine.active

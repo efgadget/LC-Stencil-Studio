@@ -165,3 +165,17 @@ class DocumentTests(unittest.TestCase):
         elements[0]["layer"]["visible"]="false"
         self.assertFalse(self.engine.save_scene_project(target,elements,assets,"original"))
         self.assertEqual(target.read_bytes(),saved)
+
+    def test_group_and_operation_metadata_persistence(self):
+        elements,assets=self.scene_fixture()
+        elements[0]["layer"]={"name":"Logo","visible":True,"locked":False,
+                              "operation":"engrave","group":"Design"}
+        elements[1]["layer"]={"name":"Sfondo","visible":True,"locked":True,
+                              "operation":"reference","group":"Design"}
+        target=self.root/"operations.lcs"
+        self.assertTrue(self.engine.save_scene_project(target,elements,assets,"original"))
+        self.assertEqual(self.engine.load_project(target).elements,elements)
+        saved=target.read_bytes()
+        elements[1]["layer"]["operation"]="unknown"
+        self.assertFalse(self.engine.save_scene_project(target,elements,assets,"original"))
+        self.assertEqual(target.read_bytes(),saved)

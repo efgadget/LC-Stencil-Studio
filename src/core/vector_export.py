@@ -7,6 +7,7 @@ import re
 import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
+from core.layers import OPERATION_COLORS, normalize_group
 
 MAX_EXPORT_VERTICES = 1_000_000
 PRECISION = 9
@@ -18,6 +19,8 @@ class ExportLayer:
     name: str
     contours: tuple
     point_contacts: int = 0
+    group: str = ""
+    operation: str = "cut"
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,9 @@ class ExportDesign:
                           "sovrapposizioni: controlla eventuali tagli doppi.")
         if any(layer.point_contacts for layer in self.layers):
             result.append("Sono presenti contatti puntuali tra contorni: verifica la tenuta dello stencil.")
+        if any(layer.operation == "engrave" for layer in self.layers):
+            result.append("Incisione lineare (blu): imposta la lavorazione nel software laser. "
+                          "Questo file non contiene potenza, velocità o modalità macchina.")
         return result
 
 
@@ -56,6 +62,9 @@ def prepare_design(width, height, layers):
     total = 0
     normalized = []
     for layer in layers:
+        if layer.operation not in ("cut","engrave"):
+            raise ValueError(f"{layer.name}: lavorazione non esportabile")
+        group = normalize_group(layer.group)
         if not layer.contours:
             raise ValueError(f"{layer.name}: nessun contorno da esportare")
         rings = []
@@ -80,7 +89,7 @@ def prepare_design(width, height, layers):
             if not math.isfinite(area) or area == 0:
                 raise ValueError(f"{layer.name}: contorno senza area")
             rings.append(tuple(points))
-        normalized.append(ExportLayer(layer.name, tuple(rings), layer.point_contacts))
+        normalized.append(ExportLayer(layer.name, tuple(rings), layer.point_contacts, group, layer.operation))
     return ExportDesign(width, height, tuple(normalized))
 
 
@@ -91,7 +100,8 @@ def _svg(design):
                                "viewBox": f"0 0 {_number(design.width)} {_number(design.height)}"})
     for index, layer in enumerate(design.layers, 1):
         group = ET.SubElement(root, "g", {"id": f"layer-{index}", "fill": "none",
-                                        "stroke": "#000000", "stroke-width": "0.1"})
+                                        "stroke": OPERATION_COLORS[layer.operation], "stroke-width": "0.1",
+                                        "data-operation": layer.operation, "data-group": layer.group})
         ET.SubElement(group, "title").text = layer.name
         for ring in layer.contours:
             coords = " L ".join(f"{_number(x)} {_number(y)}" for x,y in ring)
@@ -113,7 +123,9 @@ def _dxf(design):
     def add(*pairs):
         for code, value in pairs:
             lines.extend((str(code), str(value)))
-    names = [_dxf_layer_name(i, layer.name) for i,layer in enumerate(design.layers, 1)]
+    names = [_dxf_layer_name(i, ('TAGLIO' if layer.operation == 'cut' else 'INCISIONE') + '_' +
+                             (layer.group+'_' if layer.group else '') + layer.name)
+             for i,layer in enumerate(design.layers, 1)]
     add((0,"SECTION"),(2,"HEADER"),(9,"$ACADVER"),(1,"AC1015"),
         (9,"$INSUNITS"),(70,4),(9,"$MEASUREMENT"),(70,1),
         (9,"$LUNITS"),(70,2),(0,"ENDSEC"))
@@ -123,8 +135,9 @@ def _dxf(design):
         (2,"CONTINUOUS"),(70,0),(3,"Solid line"),(72,65),(73,0),(40,0),(0,"ENDTAB"),
         (0,"TABLE"),(2,"LAYER"),(5,"12"),(330,"0"),(100,"AcDbSymbolTable"),(70,len(names)+1))
     for index, name in enumerate(["0"]+names):
+        color = 7 if index == 0 else (1 if design.layers[index-1].operation == "cut" else 5)
         add((0,"LAYER"),(5,f"{0x20+index:X}"),(330,"12"),(100,"AcDbSymbolTableRecord"),(100,"AcDbLayerTableRecord"),
-            (2,name),(70,0),(62,7),(6,"CONTINUOUS"))
+            (2,name),(70,0),(62,color),(6,"CONTINUOUS"))
     add((0,"ENDTAB"),(0,"ENDSEC"),(0,"SECTION"),(2,"ENTITIES"))
     for name, layer in zip(names, design.layers):
         for ring in layer.contours:

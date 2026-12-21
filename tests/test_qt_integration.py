@@ -947,3 +947,122 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertEqual(engine.active.item.sceneTransform(),scene_matrix)
         self.assertEqual(canvas.get_selected_geometry()["width"],120)
         self.assertEqual(canvas.get_selected_geometry()["height"],90)
+
+    def test_group_dialog_batch_controls_and_translation(self):
+        from ui.dialogs.group_dialog import GroupDialog
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        for name in ("Logo","Sfondo","Testo"):
+            self.assertTrue(canvas.import_image(str(self.image)))
+            self.assertTrue(canvas.change_active_layer(name=name))
+        a,b,c=engine.records
+        canvas.select_item(c.item)
+        self.assertTrue(canvas.set_selected_geometry(x=55,y=20))
+        def configure(dialog):
+            dialog.name.setText("Marchio")
+            dialog.members.item(0).setCheckState(Qt.CheckState.Checked)
+            return QDialog.DialogCode.Accepted
+        with patch.object(GroupDialog,"exec",new=configure):
+            self.window.group_button.click()
+        self.assertEqual([r.layer.group for r in engine.records],["Marchio","","Marchio"])
+        self.assertEqual(self.window.group_label.text(),"Marchio (2 livelli)")
+        self.assertTrue(self.window.group_actions_button.isEnabled())
+        relative=c.item.pos()-a.item.pos()
+        before_b=b.item.pos()
+        self.assertTrue(canvas.translate_group(10,15))
+        self.assertEqual(c.item.pos()-a.item.pos(),relative)
+        self.assertEqual(b.item.pos(),before_b)
+        self.assertTrue(canvas.center_group())
+        rect=a.item.mapRectToScene(a.item.artwork_rect()).united(c.item.mapRectToScene(c.item.artwork_rect()))
+        self.assertAlmostEqual(rect.center().x(),0)
+        self.assertAlmostEqual(rect.center().y(),0)
+        self.assertTrue(canvas.order_active_group(False))
+        self.assertEqual([r.id for r in engine.records],[a.id,c.id,b.id])
+        self.assertTrue(canvas.order_active_group(True))
+        self.assertEqual([r.id for r in engine.records],[b.id,a.id,c.id])
+        self.assertTrue(self.window.change_group_state(locked=True))
+        self.assertFalse(a.editable)
+        self.assertFalse(c.editable)
+        self.assertTrue(b.editable)
+        self.assertFalse(self.window.operation_combo.isEnabled())
+        with self.assertRaises(ValueError):
+            canvas.translate_group(1,1)
+        self.assertTrue(self.window.change_group_state(visible=False))
+        self.assertFalse(a.item.isVisible())
+        self.assertFalse(c.item.isVisible())
+        self.assertIs(engine.active,c)
+        self.assertTrue(self.window.change_group_state(visible=True))
+        self.assertTrue(self.window.change_group_state(locked=False))
+        self.assertTrue(a.editable)
+        self.assertTrue(c.editable)
+        def rename(dialog):
+            dialog.name.setText("Nuovo nome")
+            return QDialog.DialogCode.Accepted
+        with patch.object(GroupDialog,"exec",new=rename):
+            self.window.group_button.click()
+        self.assertEqual([r.layer.group for r in engine.records],["","Nuovo nome","Nuovo nome"])
+        self.assertTrue(self.window.dissolve_group())
+        self.assertEqual([r.layer.group for r in engine.records],["","",""])
+        self.assertEqual(len(engine.records),3)
+
+    def test_group_state_waits_for_pending_member(self):
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        a=self._auto_vector()
+        b=self._auto_vector()
+        self.assertTrue(canvas.configure_group("","G",{a.id,b.id}))
+        canvas.select_item(a.item)
+        self.window.processing_panel.threshold.setValue(170)
+        self.assertTrue(self.window.processing_panel.has_pending(a))
+        canvas.select_item(b.item)
+        self.assertFalse(self.window.change_group_state(locked=True))
+        self.assertFalse(a.layer.locked)
+        self.assertFalse(b.layer.locked)
+        self._wait_for_preview()
+        self.assertTrue(self.window.change_group_state(locked=True))
+
+    def test_operations_reference_exclusion_colors_and_lcs_roundtrip(self):
+        from engine.export_engine import collect_design
+        from core.vector_export import SVG_NS
+        import xml.etree.ElementTree as ET
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        cut=self._auto_vector()
+        self.assertTrue(canvas.change_active_layer(name="Taglio"))
+        engraving=self._auto_vector()
+        self.window.operation_combo.setCurrentIndex(self.window.operation_combo.findData("engrave"))
+        self.assertEqual(engraving.layer.operation,"engrave")
+        self.assertEqual(engraving.item._vector_item.pen().color().name(),"#0000ff")
+        self.assertTrue(canvas.set_selected_geometry(x=30,y=20))
+        self.assertTrue(canvas.duplicate_selected())
+        clone=engine.active
+        self.assertEqual(clone.layer.operation,"engrave")
+        self.assertTrue(canvas.delete_selected())
+        self.assertTrue(canvas.import_image(str(self.image)))
+        reference=engine.active
+        self.window.operation_combo.setCurrentIndex(self.window.operation_combo.findData("reference"))
+        self.assertEqual(reference.layer.operation,"reference")
+        self.assertIsNone(reference.vector_result)
+        self.assertTrue(canvas.configure_group("","Progetto",{cut.id,engraving.id,reference.id}))
+        self.assertTrue(canvas.change_active_layer(locked=True))
+        before=collect_design(canvas)
+        self.assertEqual([l.operation for l in before.layers],["cut","engrave"])
+        self.assertEqual([l.group for l in before.layers],["Progetto","Progetto"])
+        target=self.root/"roles.svg"
+        with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Yes),patch.object(
+                QFileDialog,"getSaveFileName",return_value=(str(target),"")):
+            self.assertTrue(self.window.export_svg())
+        root=ET.parse(target).getroot()
+        self.assertEqual([g.attrib["stroke"] for g in root.findall(f"{{{SVG_NS}}}g")],["#ff0000","#0000ff"])
+        snapshot=engine.snapshot(canvas.get_item_geometry)
+        saved=self.root/"roles.lcs"
+        self.assertTrue(self.window._save_to(str(saved)))
+        self.image.unlink()
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(saved),"")):
+            self.window.open_project()
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),snapshot)
+        self.assertEqual(collect_design(canvas),before)
+        self.assertEqual([r.layer.operation for r in engine.records],["cut","engrave","reference"])
+        self.assertEqual(engine.records[1].item._vector_item.pen().color().name(),"#0000ff")
+        self.assertTrue(engine.active.layer.locked)
+        self.assertFalse(self.window.operation_combo.isEnabled())

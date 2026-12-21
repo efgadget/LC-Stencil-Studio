@@ -117,3 +117,32 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(export_path("TEST.DXF","dxf"),Path("TEST.DXF"))
             with self.assertRaises(ValueError):
                 export_bytes(fixture(),"pdf")
+
+    def test_operation_identity_colors_and_group_in_formats(self):
+        design=prepare_design(300,200,[ExportLayer("Logo",(OUTER,),group="Marchio",operation="cut"),
+                                      ExportLayer("Testo",(HOLE,),group="Marchio",operation="engrave")])
+        self.assertEqual([l.operation for l in design.layers],["cut","engrave"])
+        self.assertIn("Incisione lineare"," ".join(design.warnings))
+        root=ET.fromstring(export_bytes(design,"svg"))
+        groups=root.findall(f"{{{SVG_NS}}}g")
+        self.assertEqual([g.attrib["stroke"] for g in groups],["#ff0000","#0000ff"])
+        self.assertEqual([g.attrib["data-operation"] for g in groups],["cut","engrave"])
+        self.assertEqual([g.attrib["data-group"] for g in groups],["Marchio","Marchio"])
+        pairs=dxf_pairs(export_bytes(design,"dxf"))
+        starts=[i for i,p in enumerate(pairs) if p==(0,"LAYER")]
+        records=[dict(pairs[i:next(j for j in range(i+1,len(pairs)) if pairs[j][0]==0)]) for i in starts]
+        self.assertEqual([r[62] for r in records],["7","1","5"])
+        self.assertIn("TAGLIO_Marchio",records[1][2])
+        self.assertIn("INCISIONE_Marchio",records[2][2])
+        with self.assertRaises(ValueError):
+            prepare_design(300,200,[ExportLayer("Ref",(OUTER,),operation="reference")])
+        try:
+            import ezdxf
+        except ImportError:
+            if os.environ.get("REQUIRE_DXF_VALIDATOR"):
+                self.fail("ezdxf required in CI")
+            return
+        with tempfile.TemporaryDirectory() as root:
+            doc=ezdxf.readfile(write_export(Path(root)/"roles",design,"dxf"))
+            self.assertFalse(doc.audit().errors)
+            self.assertEqual([doc.layers.get(e.dxf.layer).color for e in doc.modelspace()],[1,5])

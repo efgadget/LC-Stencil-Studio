@@ -15,7 +15,7 @@ from engine.bridge_engine import add_island_bridges
 from core.bridge_editing import parse_bridges, render_bridges
 from core.vector_tracing import VectorResult, trace_mask
 from core.vector_editing import validate_edited
-from core.layers import Layer, default_layer, normalize_layer, duplicate_name, move_layer
+from core.layers import Layer, default_layer, normalize_layer, duplicate_name, move_layer, configure_groups
 from core.raster_processing import (DEFAULT_SETTINGS, MAX_PREVIEW_PIXELS,
                                     normalize_settings, process_rgba)
 
@@ -109,6 +109,7 @@ class ImageEngine:
             # Invalidate outstanding calculations without discarding committed data.
             record.raster_revision += 1
         record.layer = layer
+        record.item.set_operation_color(layer.operation)
         record.item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, layer.editable)
         record.item.setVisible(layer.visible)
 
@@ -120,7 +121,44 @@ class ImageEngine:
         layer = normalize_layer(state)
         if layer == record.layer:
             return False
+        if layer.operation != record.layer.operation and record.layer.locked:
+            raise ValueError("Sblocca il livello prima di cambiare lavorazione")
         self._apply_layer(record, layer)
+        return True
+
+    def group_records(self, name):
+        return [r for r in self.records if name and r.layer.group == name]
+
+    def configure_group(self, old_group, name, member_ids):
+        changes = configure_groups({r.id:r.layer for r in self.records},
+                                   old_group, name, set(member_ids))
+        return self._apply_group_changes(changes)
+
+    def _apply_group_changes(self, changes):
+        # All proposed metadata is validated before any graphics mutation.
+        changed = [(r, changes[r.id]) for r in self.records
+                   if r.id in changes and r.layer != changes[r.id]]
+        for record, layer in changed:
+            self._apply_layer(record, layer)
+        return bool(changed)
+
+    def change_group(self, name, **changes):
+        members = self.group_records(name)
+        if not set(changes) <= {"visible", "locked", "group"}:
+            raise ValueError("Modifica collettiva non valida")
+        planned = {r.id:normalize_layer(dict(r.layer.state(), **changes)) for r in members}
+        return self._apply_group_changes(planned)
+
+    def order_group(self, name, top):
+        members = self.group_records(name)
+        if not members:
+            return False
+        rest = [r for r in self.records if r.layer.group != name]
+        ordered = rest + members if top else members + rest
+        if [r.id for r in ordered] == [r.id for r in self.records]:
+            return False
+        self.records = ordered
+        self._sync_z()
         return True
 
     def reorder_layer(self, record, destination):
@@ -226,7 +264,8 @@ class ImageEngine:
         clone.item.setTransformOriginPoint(item.transformOriginPoint())
         clone.item.setRotation(item.rotation())
         clone.item.setPos(item.pos().x() + 10, item.pos().y() + 10)
-        clone.layer = Layer(duplicate_name(record.layer.name))
+        self._apply_layer(clone, Layer(duplicate_name(record.layer.name),
+                                      group=record.layer.group, operation=record.layer.operation))
         clone.threshold = record.threshold
         clone.preview_mode = record.preview_mode
         clone.bridge_settings = deepcopy(record.bridge_settings)

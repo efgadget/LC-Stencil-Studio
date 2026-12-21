@@ -35,3 +35,35 @@ class LayerTests(unittest.TestCase):
         self.assertEqual(items,[a,b,c])
         with self.assertRaises(ValueError):
             move_layer(items,0,3)
+
+    def test_operation_and_group_metadata_legacy_defaults(self):
+        old={"name":"Logo","visible":True,"locked":False}
+        self.assertEqual(normalize_layer(old).state(),old)
+        self.assertEqual(normalize_layer(old).operation,"cut")
+        self.assertEqual(normalize_layer(old).group,"")
+        data=dict(old,group=" Scritte ",operation="engrave")
+        self.assertEqual(normalize_layer(data),Layer("Logo",group="Scritte",operation="engrave"))
+        for changes in ({"operation":"laser"}, {"operation":True}, {"group":None},
+                        {"group":"a\nb"}, {"group":"x"*129}, {"unknown":1}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                normalize_layer(dict(old,**changes))
+
+    def test_configure_group_membership_rename_and_collision(self):
+        from core.layers import configure_groups
+        layers={"a":Layer("A",group="G"),"b":Layer("B",group="G",locked=True),
+                "c":Layer("C",group="Other",operation="reference"),"d":Layer("D")}
+        plan=configure_groups(layers,"G","New",{"a","c"})
+        self.assertEqual(plan["a"].group,"New")
+        self.assertEqual(plan["b"].group,"")
+        self.assertTrue(plan["b"].locked)
+        self.assertEqual(plan["c"].group,"New")
+        self.assertEqual(plan["c"].operation,"reference")
+        self.assertEqual(layers["a"].group,"G")
+        self.assertNotIn("d",plan)
+        plan=configure_groups(layers,"","G",{"d"})
+        self.assertEqual(set(plan),{"d"})
+        self.assertEqual(plan["d"].group,"G")
+        for old,name,ids in (("G","Other",{"a"}),("G","",{"a"}),("G","N",set()),
+                             ("G","N",{"not-present"})):
+            with self.assertRaises(ValueError):
+                configure_groups(layers,old,name,ids)

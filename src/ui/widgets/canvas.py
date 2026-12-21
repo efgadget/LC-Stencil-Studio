@@ -1,14 +1,14 @@
 """
 LC Stencil Studio
 Canvas Widget
-Release 0.9.7-dev
+Release 0.9.8-dev
 """
 
 import math
 
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene
 from PySide6.QtGui import QPainter, QBrush, QColor, QTransform
-from PySide6.QtCore import Qt, QPoint, Signal
+from PySide6.QtCore import Qt, QPoint, QPointF, Signal
 
 from core.viewport import Viewport
 from engine.canvas_engine import CanvasEngine
@@ -107,6 +107,57 @@ class Canvas(QGraphicsView):
         self.project.modified = True
         self.geometryChanged.emit()
         return True
+
+    def _finish_group_change(self, active, changed):
+        if changed:
+            self.project.modified = True
+            self.select_item(active.item if active else None)
+        return changed
+
+    def configure_group(self, old_group, name, member_ids):
+        active = self.image_engine.active
+        return self._finish_group_change(active, self.image_engine.configure_group(old_group, name, member_ids))
+
+    def change_active_group(self, **changes):
+        active = self.image_engine.active
+        return self._finish_group_change(active, self.image_engine.change_group(active.layer.group, **changes)) if active else False
+
+    def order_active_group(self, top):
+        active = self.image_engine.active
+        return self._finish_group_change(active, self.image_engine.order_group(active.layer.group, top)) if active else False
+
+    def _editable_group(self):
+        active = self.image_engine.active
+        members = self.image_engine.group_records(active.layer.group) if active else []
+        if not members or not all(r.editable for r in members):
+            raise ValueError("Tutti i membri del gruppo devono essere visibili e sbloccati")
+        return members
+
+    def translate_group(self, dx, dy):
+        members = self._editable_group()
+        if not all(math.isfinite(v) for v in (dx,dy)):
+            raise ValueError("Spostamento non valido")
+        if dx == dy == 0:
+            return False
+        positions = [r.item.pos()+QPointF(dx,dy) for r in members]
+        if not all(math.isfinite(p.x()) and math.isfinite(p.y()) for p in positions):
+            raise ValueError("Spostamento non valido")
+        for r,pos in zip(members,positions):
+            r.item.setPos(pos)
+        self.project.modified = True
+        self.geometryChanged.emit()
+        return True
+
+    def center_group(self):
+        members = self._editable_group()
+        material = self.material_rect()
+        if material is None:
+            return False
+        bounds = members[0].item.mapRectToScene(members[0].item.artwork_rect())
+        for record in members[1:]:
+            bounds = bounds.united(record.item.mapRectToScene(record.item.artwork_rect()))
+        delta = material.center()-bounds.center()
+        return self.translate_group(delta.x(),delta.y())
 
     @staticmethod
     def apply_item_geometry(item, geometry, *, physical=False):

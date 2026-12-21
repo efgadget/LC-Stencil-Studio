@@ -10,6 +10,7 @@ Resize is handled exclusively by SelectionOverlay.
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsPathItem
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QPainterPath, QPen, QColor
+from core.layers import OPERATION_COLORS
 
 
 class ResizablePixmapItem(QGraphicsPixmapItem):
@@ -30,6 +31,14 @@ class ResizablePixmapItem(QGraphicsPixmapItem):
 
         self._vector_item = None
         self._vector_only = False
+        self._operation = "cut"
+
+    def set_operation_color(self, operation):
+        self._operation = operation
+        if self._vector_item is not None:
+            pen = self._vector_item.pen()
+            pen.setColor(QColor(OPERATION_COLORS[operation]))
+            self._vector_item.setPen(pen)
 
     def artwork_rect(self):
         """Physical image bounds, excluding Qt's half-pixel paint padding."""
@@ -40,7 +49,7 @@ class ResizablePixmapItem(QGraphicsPixmapItem):
             self._vector_item = QGraphicsPathItem(self)
             self._vector_item.setZValue(100)
             self._vector_item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
-            pen = QPen(QColor("#c92437"))
+            pen = QPen(QColor(OPERATION_COLORS[self._operation]))
             pen.setCosmetic(True)
             pen.setWidthF(1.5)
             self._vector_item.setPen(pen)
