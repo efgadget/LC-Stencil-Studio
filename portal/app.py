@@ -3,6 +3,7 @@ import os
 import re
 import hashlib
 import hmac
+import json
 import secrets
 import smtplib
 import ssl
@@ -12,6 +13,7 @@ from email.message import EmailMessage
 from zoneinfo import ZoneInfo
 from functools import wraps
 from urllib.parse import urlparse
+from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 from flask import (Flask, request, session, redirect, url_for, render_template,
                    flash, jsonify, g, abort)
@@ -102,6 +104,24 @@ def editor_allowed(account):
     return bool(account and access_state(account) in ("Attiva","Amministratore"))
 
 
+class _NoMailRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def send_brevo(api_key, sender, address, subject, content):
+    """Send via HTTPS for hosts that block SMTP; never log tokens or message bodies."""
+    body=json.dumps({
+        "sender":{"name":"Stencil Studio","email":sender},
+        "to":[{"email":address}],
+        "subject":subject,"textContent":content,
+    }).encode("utf-8")
+    request=Request("https://api.brevo.com/v3/smtp/email",data=body,method="POST",
+                    headers={"api-key":api_key,"Content-Type":"application/json","Accept":"application/json"})
+    with build_opener(_NoMailRedirect()).open(request,timeout=12) as result:
+        if result.status!=201:
+            raise OSError("Email delivery was not accepted")
+
 def create_app(config=None):
     app=Flask(__name__)
     app.config.from_mapping(
@@ -109,12 +129,14 @@ def create_app(config=None):
         SECRET_KEY=os.getenv("STENCIL_SECRET_KEY"),
         DATABASE_URL=os.getenv("DATABASE_URL"),
         ADMIN_PASSWORD=os.getenv("STENCIL_ADMIN_PASSWORD"),
-        PUBLIC_URL=os.getenv("STENCIL_PUBLIC_URL",""),
+        PUBLIC_URL=os.getenv("STENCIL_PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL",""),
         SMTP_HOST=os.getenv("SMTP_HOST",""),
         SMTP_PORT=int(os.getenv("SMTP_PORT","587")),
         SMTP_USER=os.getenv("SMTP_USER",""),
         SMTP_PASSWORD=os.getenv("SMTP_PASSWORD",""),
         SMTP_FROM=os.getenv("SMTP_FROM",""),
+        BREVO_API_KEY=os.getenv("BREVO_API_KEY",""),
+        BREVO_SENDER=os.getenv("BREVO_SENDER",""),
         DOWNLOAD_URL=os.getenv("STENCIL_DOWNLOAD_URL",""),
         TRUST_PROXY=os.getenv("STENCIL_TRUST_PROXY")=="1",
         MAX_CONTENT_LENGTH=64*1024,
@@ -147,7 +169,10 @@ def create_app(config=None):
         engine=engine.execution_options(schema_translate_map={SCHEMA:None})
     elif engine.dialect.name=="postgresql":
         with engine.begin() as conn:
-            conn.execute(text("CREATE SCHEMA IF NOT EXISTS stencil_portal"))
+            # Provisioned production roles need only privileges in the private schema.
+            exists=conn.scalar(text("SELECT 1 FROM pg_namespace WHERE nspname=:schema"),{"schema":SCHEMA})
+            if not exists:
+                conn.execute(text("CREATE SCHEMA IF NOT EXISTS stencil_portal"))
     else:
         raise RuntimeError("Unsupported database")
     Base.metadata.create_all(engine)
@@ -281,11 +306,14 @@ def create_app(config=None):
         return redirect(url_for("login"))
 
     def mail_ready():
-        return bool(app.config.get("MAIL_SENDER") or (app.config["SMTP_HOST"] and app.config["SMTP_FROM"]))
+        return bool(app.config.get("MAIL_SENDER") or (app.config["BREVO_API_KEY"] and app.config["BREVO_SENDER"]) or (app.config["SMTP_HOST"] and app.config["SMTP_FROM"]))
 
     def send_mail(address,subject,content):
         if app.config.get("MAIL_SENDER"):
             app.config["MAIL_SENDER"](address,subject,content)
+            return
+        if app.config["BREVO_API_KEY"] and app.config["BREVO_SENDER"]:
+            send_brevo(app.config["BREVO_API_KEY"],app.config["BREVO_SENDER"],address,subject,content)
             return
         msg=EmailMessage()
         msg["From"]=app.config["SMTP_FROM"]

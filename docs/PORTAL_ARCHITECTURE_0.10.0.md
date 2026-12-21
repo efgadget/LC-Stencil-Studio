@@ -40,12 +40,13 @@ Il portale locale è raggiungibile su http://localhost:5000. SQLite è solo per 
 Creare un nuovo servizio dedicato, account efgadget, ramo di integrazione dopo il collaudo. Non utilizzare il database o i dati di altri gestionali. Root directory `portal`, runtime Python 3.11, build `pip install -r requirements.txt`, start `gunicorn wsgi:app --workers 1 --threads 4 --bind 0.0.0.0:$PORT`, health check `/health`.
 
 Impostare nel servizio, non nel repository:
-- `DATABASE_URL`: connessione dedicata PostgreSQL con TLS e permessi sul proprio schema (se Supabase, connessione compatibile con SQLAlchemy/psycopg; non esporre lo schema applicativo all'API pubblica).
+- `DATABASE_URL`: connessione dedicata PostgreSQL con TLS e permessi sul proprio schema (se Supabase, session pooler compatibile con SQLAlchemy/psycopg; non esporre lo schema applicativo all'API pubblica). Usare un ruolo dedicato proprietario dello schema privato stencil_portal, senza privilegi amministrativi sul progetto.
 - `STENCIL_SECRET_KEY`: segreto casuale >= 32 caratteri, persistente.
 - `STENCIL_ADMIN_PASSWORD`: password iniziale indicata dal proprietario, solo tramite segreto del servizio. Una volta creato l'admin, il suo hash è conservato nel DB; il riavvio non lo sostituisce.
-- `STENCIL_PUBLIC_URL`: origine HTTPS effettiva di Render.
+- `STENCIL_PUBLIC_URL`: origine HTTPS effettiva di Render; in assenza della variabile viene usata `RENDER_EXTERNAL_URL` fornita da Render.
 - `STENCIL_TRUST_PROXY=1` soltanto dietro il proxy Render affidabile.
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`: mittente autorizzato per verifica email e recupero password (STARTTLS).
+- `BREVO_API_KEY` e `BREVO_SENDER`: API transazionale HTTPS di Brevo e indirizzo mittente verificato. Soluzione preferita su Render Free, che blocca le porte SMTP comuni. L'API ha precedenza su SMTP. Non salvare i segreti su GitHub.
+- In alternativa, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`: mittente autorizzato per verifica email e recupero password (STARTTLS).
 - `STENCIL_DOWNLOAD_URL`: link HTTPS all'installer pubblicato, quando pronto.
 - Non attivare `STENCIL_DEV` in produzione.
 
