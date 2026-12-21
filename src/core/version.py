@@ -1,3 +1,3 @@
 """Single application version for the integrated development build."""
 
-APP_VERSION = "0.9.6-dev"
+APP_VERSION = "0.9.7-dev"

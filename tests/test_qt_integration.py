@@ -822,3 +822,105 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertEqual(engine.active.layer.name,"island.png")
         self.assertTrue(engine.active.editable)
         self.assertIsNotNone(engine.active.vector_result)
+
+    def test_export_scene_transforms_and_visibility(self):
+        from engine.export_engine import collect_design
+        from core.vector_export import SVG_NS
+        import xml.etree.ElementTree as ET
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        first=self._auto_vector()
+        self.assertTrue(canvas.set_selected_geometry(x=-55,y=20,width=120,height=120,
+                                                     rotation=90,lock_aspect=False))
+        self.assertTrue(canvas.change_active_layer(name="Taglio & logo",locked=True))
+        second=self._auto_vector()
+        self.assertTrue(canvas.set_selected_geometry(x=10,y=-70,width=40,height=70,
+                                                     rotation=30,lock_aspect=False))
+        self.assertTrue(canvas.change_active_layer(name="Secondo"))
+        self.assertTrue(canvas.reorder_active_layer(0))
+        self.assertTrue(canvas.import_image(str(self.image)))
+        self.assertTrue(canvas.change_active_layer(name="Sfondo raster",visible=False))
+        saved=engine.snapshot(canvas.get_item_geometry)
+        modified=self.window.project.modified
+        design=collect_design(canvas)
+        self.assertEqual([l.name for l in design.layers],["Secondo","Taglio & logo"])
+        self.assertEqual((design.width,design.height),(300,300))
+        for layer,record in zip(design.layers,[second,first]):
+            for actual,local in zip(layer.contours,record.vector_result.contours):
+                for (x,y),(px,py) in zip(actual,local):
+                    mapped=record.item.mapToScene(QPointF(px,py))
+                    self.assertAlmostEqual(x,mapped.x()+150,places=7)
+                    self.assertAlmostEqual(y,mapped.y()+150,places=7)
+        # 90-degree rotation around local center (30,30), scale 2, position -55,20.
+        expected=tuple((215-2*y,170+2*x) for x,y in first.vector_result.contours[0])
+        self.assertEqual(design.layers[1].contours[0],expected)
+        canvas.fit_material()
+        self.assertEqual(collect_design(canvas),design)
+        target=self.root/"output"
+        with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Yes),patch.object(
+                QFileDialog,"getSaveFileName",return_value=(str(target),"")):
+            self.window.export_svg_action.trigger()
+            self.window.export_dxf_action.trigger()
+        svg=ET.parse(target.with_suffix(".svg")).getroot()
+        self.assertEqual(len(svg.findall(f".//{{{SVG_NS}}}path")),design.contour_count)
+        self.assertTrue(target.with_suffix(".dxf").exists())
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),saved)
+        self.assertEqual(self.window.project.modified,modified)
+
+    def test_export_block_missing_pending_outside_and_cancel(self):
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        path=self.root/"invalid.svg"
+        with patch.object(QMessageBox,"warning") as warn,patch.object(
+                QFileDialog,"getSaveFileName",return_value=(str(path),"")) as dialog:
+            self.assertFalse(self.window.export_svg())
+            self.assertTrue(warn.called)
+            self.assertFalse(dialog.called)
+            self.assertTrue(canvas.import_image(str(self.image)))
+            self.assertFalse(self.window.export_svg())
+            self.assertIn("Vettorizza",warn.call_args.args[-1])
+            self.assertTrue(engine.apply_threshold())
+            self.window.refresh_properties()
+            self.window.vector_panel.generate()
+            with patch.object(QMessageBox,"information") as info:
+                self.assertFalse(self.window.export_svg())
+                self.assertTrue(info.called)
+            self._wait_for_vector()
+            self.assertTrue(canvas.set_selected_geometry(x=999))
+            self.assertFalse(self.window.export_svg())
+            self.assertIn("esce dal materiale",warn.call_args.args[-1])
+            self.assertFalse(dialog.called)
+            self.assertFalse(path.exists())
+        self.assertTrue(canvas.center_selected())
+        with patch.object(QFileDialog,"getSaveFileName",return_value=("","")):
+            self.assertFalse(self.window.export_svg())
+        self.assertFalse(path.exists())
+
+    def test_export_advanced_bridges_and_edited_vector_roundtrip(self):
+        from engine.export_engine import collect_design
+        from core.vector_editing import validate_edited
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        self.assertTrue(canvas.import_image(str(self.image)))
+        record=engine.active
+        self.assertTrue(engine.commit_advanced_bridges(record,(Bridge(0,30,30,30,3),),
+                                                       record.raster_revision))
+        self.window.refresh_properties()
+        self.window.vector_panel.generate()
+        self._wait_for_vector()
+        original=record.vector_result
+        self.assertEqual(original.hole_count,0)
+        edited=validate_edited(tuple(tuple((x+1,y) for x,y in ring)
+                                    for ring in original.contours),original.width,original.height)
+        self.assertTrue(engine.commit_vector_edit(record,edited,record.raster_revision,original))
+        self.assertTrue(canvas.change_active_layer(name="Ponticello",locked=True))
+        before=collect_design(canvas)
+        # Export uses the manual, translated contours, not a fresh trace.
+        self.assertEqual(before.layers[0].contours[0],
+                         tuple((x+120,y+120) for x,y in edited.contours[0]))
+        target=self.root/"export-roundtrip.lcs"
+        self.assertTrue(self.window._save_to(str(target)))
+        self.image.unlink()
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(target),"")):
+            self.window.open_project()
+        self.assertEqual(collect_design(canvas),before)

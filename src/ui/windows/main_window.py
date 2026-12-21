@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.6-dev
+Release 0.9.7-dev
 """
 
 from pathlib import Path
@@ -21,6 +21,8 @@ from ui.dialogs.bridge_editor_dialog import BridgeEditorDialog
 from core.bridge_editing import parse_bridges
 from ui.dialogs.new_project_dialog import NewProjectDialog
 from engine.document_engine import DocumentEngine
+from engine.export_engine import collect_design
+from core.vector_export import export_path, write_export
 from core.version import APP_VERSION
 from engine.image_engine import ImageEngine
 
@@ -58,6 +60,11 @@ class MainWindow(QMainWindow):
         action_import = QAction("Importa immagine...", self)
         action_import.triggered.connect(self.import_image)
         file_menu.addAction(action_import)
+        export_menu = file_menu.addMenu("Esporta tracciati")
+        self.export_svg_action = export_menu.addAction("SVG (.svg)")
+        self.export_svg_action.triggered.connect(self.export_svg)
+        self.export_dxf_action = export_menu.addAction("DXF (.dxf)")
+        self.export_dxf_action.triggered.connect(self.export_dxf)
         file_menu.addSeparator()
         action_exit = QAction("Esci", self)
         action_exit.triggered.connect(self.close)
@@ -210,6 +217,49 @@ class MainWindow(QMainWindow):
             return True
         QMessageBox.warning(self, "LC Stencil Studio", "Impossibile salvare il progetto.")
         return False
+
+    def export_svg(self):
+        return self._export_vectors("svg")
+
+    def export_dxf(self):
+        return self._export_vectors("dxf")
+
+    def _export_vectors(self, format):
+        title = f"Esporta {format.upper()}"
+        if self.processing_panel.has_pending() or self.vector_panel.has_pending():
+            QMessageBox.information(self, title, "Attendi il completamento delle anteprime e dei tracciati.")
+            return False
+        try:
+            design = collect_design(self.canvas)
+            if design.warnings:
+                answer = QMessageBox.question(
+                    self, title, "\n\n".join(design.warnings) +
+                    "\n\nContinuare con l'esportazione?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
+                    return False
+            filename, _ = QFileDialog.getSaveFileName(
+                self, title, self.project.name+"."+format,
+                f"Tracciati {format.upper()} (*.{format})")
+            if not filename:
+                return False
+            destination = export_path(filename, format)
+            # If we added the suffix ourselves, the dialog may not have
+            # checked whether the normalized destination already exists.
+            if destination != Path(filename) and destination.exists():
+                if QMessageBox.question(
+                        self, title, f"Sovrascrivere {destination.name}?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                    return False
+            write_export(destination, design, format)
+        except (ValueError, OSError, OverflowError) as exc:
+            QMessageBox.warning(self, title, str(exc))
+            return False
+        self.statusBar().showMessage(
+            f"{format.upper()} esportato: {design.contour_count} contorni, {len(design.layers)} livelli.", 7000)
+        return True
 
     def closeEvent(self, event):
         if self._confirm_discard_changes():
