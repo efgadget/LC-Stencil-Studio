@@ -1,0 +1,32 @@
+name: Stencyl integration checks
+
+on:
+  push:
+    branches:
+      - integration/0.9.0-unified
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Qt for headless tests
+        run: python -m pip install "PySide6-Essentials==6.9.3"
+      - name: Verify Qt is available
+        run: python -c "from PySide6.QtWidgets import QApplication; app = QApplication([])"
+      - name: Check Python syntax
+        run: python -m compileall -q src tests
+      - name: Run document and GUI integration tests
+        run: python -m unittest discover -s tests -v

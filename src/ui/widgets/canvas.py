@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Canvas Widget
-Release 0.7.0
+Release 0.9.0-dev
 """
 
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene
@@ -41,8 +41,7 @@ class Canvas(QGraphicsView):
     def reset_for_project(self, project):
         self.selection_overlay = None
         self.current_selected_item = None
-        self.image_engine.image_item = None
-        self.image_engine.image_path = ""
+        self.image_engine.reset_state()
         self.project = project
         self.resetTransform()
         self.viewport_state.reset()
@@ -74,7 +73,9 @@ class Canvas(QGraphicsView):
         self.selection_overlay.update()
 
     def get_selected_geometry(self):
-        item = self.selected_item()
+        return self.get_item_geometry(self.selected_item())
+
+    def get_item_geometry(self, item):
         if item is None:
             return None
         rect = item.boundingRect()
@@ -157,10 +158,10 @@ class Canvas(QGraphicsView):
             self.selection_overlay = None
         self.scene.removeItem(item)
         if deleting_main_image:
-            self.image_engine.image_item = None
-            self.image_engine.image_path = ""
+            self.image_engine.reset_state()
             self.project.image_path = ""
             self.project.image_geometry = {}
+            self.project.stencil_preview = {}
         self.current_selected_item = None
         self.project.modified = True
         self.geometryChanged.emit()
@@ -254,10 +255,13 @@ class Canvas(QGraphicsView):
         self.fitInView(self.scene.itemsBoundingRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
     def import_image(self, filename):
-        self.selection_overlay = None
-        self.current_selected_item = None
         result = self.image_engine.load_image(filename)
         if result and self.image_engine.image_item:
+            self.selection_overlay = None
+            self.current_selected_item = None
+            self.project.image_path = self.image_engine.image_path
+            self.project.image_geometry = {}
+            self.project.stencil_preview = {}
             self.image_engine.image_item.setSelected(True)
             self.update_selection()
             self.project.modified = True

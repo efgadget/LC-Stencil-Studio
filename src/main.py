@@ -6,7 +6,7 @@ from ui.windows.main_window import MainWindow
 from ui.dialogs.new_project_dialog import NewProjectDialog
 
 
-APP_VERSION = "0.6.7"
+from core.version import APP_VERSION
 
 
 def main():

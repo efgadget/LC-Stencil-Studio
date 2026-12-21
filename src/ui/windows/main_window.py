@@ -1,19 +1,21 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.8.0
+Release 0.9.0-dev
 """
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QListWidget, QHBoxLayout, QVBoxLayout, QFormLayout,
     QToolBar, QStatusBar, QFileDialog, QDoubleSpinBox, QCheckBox, QPushButton,
-    QGroupBox, QMessageBox
+    QGroupBox, QMessageBox, QInputDialog
 )
 from PySide6.QtGui import QAction
 
 from ui.widgets.canvas import Canvas
 from ui.dialogs.new_project_dialog import NewProjectDialog
 from engine.document_engine import DocumentEngine
+from core.version import APP_VERSION
+from ui.widgets.resize_pixmap_item import ResizablePixmapItem
 
 
 class MainWindow(QMainWindow):
@@ -24,7 +26,7 @@ class MainWindow(QMainWindow):
         self.document.set_project(project)
         self.project = project
         self._updating_properties = False
-        self.setWindowTitle(f"LC Stencil Studio 0.8.0 - {project.name}")
+        self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {project.name}")
         self.resize(1600, 900)
         self.create_menu()
         self.create_toolbar()
@@ -69,7 +71,15 @@ class MainWindow(QMainWindow):
         fit_action = QAction("Adatta vista al materiale", self)
         fit_action.triggered.connect(lambda: self.canvas.fit_material())
         view_menu.addAction(fit_action)
-        menubar.addMenu("Stencil")
+        stencil_menu = menubar.addMenu("Stencil")
+        for text, slot in [
+            ("Converti in bianco e nero...", self.convert_to_stencil_preview),
+            ("Ripristina immagine originale", self.restore_original_image),
+            ("Anteprima ponticelli automatici...", self.preview_auto_bridges),
+        ]:
+            action = QAction(text, self)
+            action.triggered.connect(slot)
+            stencil_menu.addAction(action)
         menubar.addMenu("Materiali")
         tools_menu = menubar.addMenu("Strumenti")
         center_action = QAction("Centra selezione", self)
@@ -110,7 +120,7 @@ class MainWindow(QMainWindow):
         self.project = dialog.get_project()
         self.document.set_project(self.project)
         self.canvas.reset_for_project(self.project)
-        self.setWindowTitle(f"LC Stencil Studio 0.8.0 - {self.project.name}")
+        self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {self.project.name}")
         self.clear_properties()
         self.statusBar().showMessage("Nuovo progetto creato", 3000)
 
@@ -128,16 +138,31 @@ class MainWindow(QMainWindow):
         self.document.set_project(project)
         self.canvas.reset_for_project(project)
         if project.image_path:
-            if self.canvas.import_image(project.image_path):
-                g = project.image_geometry
+            # Import normally clears processing metadata. Capture the saved
+            # settings before import so opening a project can replay them.
+            g = dict(project.image_geometry)
+            preview = dict(project.stencil_preview)
+            image_path = project.image_path
+            if self.canvas.import_image(image_path):
                 if g:
                     self.canvas.set_selected_geometry(
                         x=g.get("x"), y=g.get("y"), width=g.get("width"),
                         height=g.get("height"), rotation=g.get("rotation", 0),
                         lock_aspect=False,
                     )
+                try:
+                    self.canvas.image_engine.restore_preview(preview)
+                    project.stencil_preview = self.canvas.image_engine.preview_state()
+                except (ValueError, KeyError, TypeError) as exc:
+                    project.stencil_preview = preview
+                    QMessageBox.warning(self, "Anteprima stencil",
+                                        f"Anteprima non ripristinata: {exc}")
+            else:
+                QMessageBox.warning(self, "Immagine mancante",
+                                    "L'immagine originale non è disponibile. "
+                                    "Il riferimento nel progetto viene conservato.")
         project.modified = False
-        self.setWindowTitle(f"LC Stencil Studio 0.8.0 - {project.name}")
+        self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {project.name}")
         self.refresh_properties()
         self.statusBar().showMessage("Progetto aperto", 3000)
 
@@ -153,15 +178,31 @@ class MainWindow(QMainWindow):
         return self._save_to(filename)
 
     def _save_to(self, filename):
-        geometry = self.canvas.get_selected_geometry()
-        image_path = self.canvas.image_engine.image_path
-        ok = self.document.save_project(filename, image_path=image_path, image_geometry=geometry)
+        engine = self.canvas.image_engine
+        items = [item for item in self.canvas.scene.items()
+                 if isinstance(item, ResizablePixmapItem)]
+        if any(item is not engine.image_item for item in items):
+            choice = QMessageBox.warning(
+                self, "Salvataggio elementi duplicati",
+                "Il formato attuale salva solo l'immagine principale. "
+                "Gli elementi duplicati non saranno salvati. Continuare?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return False
+        geometry = (self.canvas.get_item_geometry(engine.image_item)
+                    if engine.has_image() else self.project.image_geometry)
+        image_path = engine.image_path if engine.has_image() else self.project.image_path
+        preview = engine.preview_state() if engine.has_image() else self.project.stencil_preview
+        ok = self.document.save_project(filename, image_path=image_path,
+                                        image_geometry=geometry, stencil_preview=preview)
         if ok:
             # DocumentEngine may normalize the filename (for example adding .lcs).
             # Keep MainWindow bound to the exact same Project instance/path so that
             # subsequent Ctrl+S and Save-on-close overwrite instead of opening Save As.
             self.project = self.document.get_project()
-            self.setWindowTitle(f"LC Stencil Studio 0.8.0 - {self.project.name}")
+            self.setWindowTitle(f"LC Stencil Studio {APP_VERSION} - {self.project.name}")
             self.statusBar().showMessage("Progetto salvato", 3000)
             return True
         QMessageBox.warning(self, "LC Stencil Studio", "Impossibile salvare il progetto.")
@@ -185,6 +226,79 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage("Errore importazione immagine", 3000)
 
+    def _mark_preview_changed(self):
+        self.project.stencil_preview = self.canvas.image_engine.preview_state()
+        self.document.set_modified(True)
+
+    def convert_to_stencil_preview(self):
+        engine = self.canvas.image_engine
+        if not engine.has_image():
+            QMessageBox.information(self, "Stencil", "Importa prima un'immagine.")
+            return
+        value, accepted = QInputDialog.getInt(
+            self, "Conversione bianco e nero",
+            "Soglia (0-255): valori più alti includono più grigi nel nero.",
+            engine.threshold, 0, 255, 1)
+        if not accepted:
+            return
+        try:
+            if engine.apply_threshold(value):
+                self._mark_preview_changed()
+                self.statusBar().showMessage(f"Anteprima bianco/nero - soglia {value}", 5000)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Stencil", str(exc))
+
+    def restore_original_image(self):
+        if self.canvas.image_engine.restore_original():
+            self._mark_preview_changed()
+            self.statusBar().showMessage("Immagine originale ripristinata", 3000)
+        else:
+            QMessageBox.information(self, "Stencil", "Nessuna immagine da ripristinare.")
+
+    def preview_auto_bridges(self):
+        engine = self.canvas.image_engine
+        if not engine.has_image():
+            QMessageBox.information(self, "Ponticelli", "Importa prima un'immagine.")
+            return
+        # The existing raster bridge engine uses a single pixel width.
+        # Reject non-uniform image scaling instead of misrepresenting mm.
+        item = engine.image_item
+        transform = item.transform()
+        if abs(abs(transform.m11()) - abs(transform.m22())) > 0.0001:
+            QMessageBox.warning(self, "Ponticelli",
+                                "Ripristina le proporzioni dell'immagine per calcolare i ponticelli in mm.")
+            return
+        geometry = self.canvas.get_item_geometry(item)
+        width_mm = geometry["width"]
+        previous_width = engine.bridge_settings.get("bridge_width_mm", 1.5)
+        bridge_mm, ok = QInputDialog.getDouble(
+            self, "Ponticelli automatici",
+            f"Larghezza immagine: {width_mm:.2f} mm. Larghezza ponticello (mm):",
+            previous_width, 0.1, 50.0, 2)
+        if not ok:
+            return
+        directions = {"Orizzontale (consigliato per scritte)": "horizontal",
+                      "Verticale": "vertical", "Percorso più corto": "shortest"}
+        options = list(directions)
+        previous = engine.bridge_settings.get("orientation", "horizontal")
+        index = list(directions.values()).index(previous) if previous in directions.values() else 0
+        direction, ok = QInputDialog.getItem(
+            self, "Posizionamento ponticelli", "Preferenza di posizionamento:",
+            options, index, False)
+        if not ok:
+            return
+        try:
+            count = engine.preview_bridges(width_mm, bridge_mm, directions[direction])
+        except ValueError as exc:
+            QMessageBox.warning(self, "Ponticelli", str(exc))
+            return
+        self._mark_preview_changed()
+        self.statusBar().showMessage(f"Anteprima: {count} ponticelli automatici", 8000)
+        QMessageBox.information(
+            self, "Anteprima ponticelli",
+            f"Creati {count} ponticelli. Anteprima raster, NON un file pronto per il laser. "
+            "Controlla ogni isola e rigenera l'anteprima dopo un ridimensionamento.")
+    
     def create_toolbar(self):
         toolbar = QToolBar("CAD")
         self.addToolBar(toolbar)
@@ -199,7 +313,7 @@ class MainWindow(QMainWindow):
 
     def create_statusbar(self):
         status = QStatusBar()
-        status.showMessage("Pronto - Projects 0.8.0")
+        status.showMessage(f"Pronto - {APP_VERSION}")
         self.setStatusBar(status)
 
     def _spin(self, minimum=-100000.0, maximum=100000.0, decimals=2):

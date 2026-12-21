@@ -16,6 +16,7 @@ class Project:
     file_path: str = ""
     image_path: str = ""
     image_geometry: dict = field(default_factory=dict)
+    stencil_preview: dict = field(default_factory=dict)
 
     def add_layer(self, layer):
         self.layers.append(layer)

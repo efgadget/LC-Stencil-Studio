@@ -1,10 +1,12 @@
 """
 LC Stencil Studio
 Document Engine
-Release 0.8.0
+Release 0.9.0-dev
 """
 
 import json
+import os
+import tempfile
 from pathlib import Path
 
 from core.project import Project
@@ -40,48 +42,67 @@ class DocumentEngine:
         if self.project is not None:
             self.project.modified = value
 
-    def save_project(self, filename, image_path=None, image_geometry=None):
+    def save_project(self, filename, image_path=None, image_geometry=None,
+                     stencil_preview=None):
         if self.project is None:
             return False
         path = Path(filename)
         if path.suffix.lower() != ".lcs":
             path = path.with_suffix(".lcs")
-        self.project.file_path = str(path)
-        self.project.name = path.stem
-        if image_path is not None:
-            self.project.image_path = image_path
-        if image_geometry is not None:
-            self.project.image_geometry = image_geometry
-        elif self.project.image_geometry is None:
-            self.project.image_geometry = {}
+        p = self.project
+        source = p.image_path if image_path is None else image_path
+        geometry = p.image_geometry if image_geometry is None else image_geometry
+        preview = p.stencil_preview if stencil_preview is None else stencil_preview
+        if not source:
+            geometry, preview = {}, {}
         data = {
             "format": "LC-Stencil-Studio",
             "version": self.FORMAT_VERSION,
             "project": {
-                "id": self.project.id,
-                "name": self.project.name,
+                "id": p.id,
+                "name": path.stem,
                 "material": {
-                    "name": self.project.material.name,
-                    "width": self.project.material.width,
-                    "height": self.project.material.height,
-                    "thickness": self.project.material.thickness,
-                    "color": self.project.material.color,
+                    "name": p.material.name,
+                    "width": p.material.width,
+                    "height": p.material.height,
+                    "thickness": p.material.thickness,
+                    "color": p.material.color,
                 },
-                "image_path": self.project.image_path,
-                "image_geometry": self.project.image_geometry,
+                "image_path": source,
+                "image_geometry": geometry or {},
+                "stencil_preview": preview or {},
             },
         }
+        temp_path = None
         try:
-            path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        except OSError:
+            # Write beside the destination, then atomically replace it.
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                             dir=path.parent, delete=False) as handle:
+                temp_path = Path(handle.name)
+                json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
+            os.replace(temp_path, path)
+        except (OSError, ValueError, TypeError):
             return False
-        self.project.modified = False
+        finally:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        p.file_path = str(path)
+        p.name = path.stem
+        p.image_path = source
+        p.image_geometry = geometry or {}
+        p.stencil_preview = preview or {}
+        p.modified = False
         return True
 
     def load_project(self, filename):
         path = Path(filename)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("format") != "LC-Stencil-Studio" or data.get("version") != self.FORMAT_VERSION:
+                return None
             pdata = data["project"]
             mdata = pdata["material"]
             material = Material(
@@ -95,8 +116,11 @@ class DocumentEngine:
             project.file_path = str(path)
             project.image_path = pdata.get("image_path", "")
             project.image_geometry = pdata.get("image_geometry", {})
+            project.stencil_preview = pdata.get("stencil_preview", {})
+            if not isinstance(project.image_geometry, dict) or not isinstance(project.stencil_preview, dict):
+                return None
             project.modified = False
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
         self.project = project
         return project
