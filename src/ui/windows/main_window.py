@@ -22,6 +22,7 @@ from core.bridge_editing import parse_bridges
 from ui.dialogs.new_project_dialog import NewProjectDialog
 from ui.dialogs.group_dialog import GroupDialog
 from ui.dialogs.kerf_dialog import KerfDialog
+from ui.dialogs.help_dialog import HelpDialog
 from core.kerf import compensate_design
 from core.layers import OPERATIONS
 from engine.document_engine import DocumentEngine
@@ -113,7 +114,15 @@ class MainWindow(QMainWindow):
         fit_sel_action = QAction("Adatta selezione al materiale", self)
         fit_sel_action.triggered.connect(self.fit_selected)
         tools_menu.addAction(fit_sel_action)
-        menubar.addMenu("Aiuto")
+        help_menu = menubar.addMenu("Aiuto")
+        self.help_action = QAction("Guida rapida", self)
+        self.help_action.setShortcut("F1")
+        self.help_action.setToolTip("Aiuto: dall’immagine al file per il laser (F1)")
+        self.help_action.triggered.connect(self.show_help)
+        help_menu.addAction(self.help_action)
+
+    def show_help(self):
+        HelpDialog(self).exec()
 
     def _confirm_discard_changes(self):
         if not self.project or not self.project.modified:
@@ -465,6 +474,11 @@ class MainWindow(QMainWindow):
             action = QAction(text, self)
             action.triggered.connect(slot)
             toolbar.addAction(action)
+        toolbar.addSeparator()
+        self.help_toolbar_action = QAction("Aiuto", self)
+        self.help_toolbar_action.setToolTip("Apri la guida rapida (F1)")
+        self.help_toolbar_action.triggered.connect(self.show_help)
+        toolbar.addAction(self.help_toolbar_action)
 
     def create_statusbar(self):
         status = QStatusBar()

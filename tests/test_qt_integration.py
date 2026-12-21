@@ -13,7 +13,7 @@ try:
     from PySide6.QtGui import QImage, QColor
     from PySide6.QtTest import QTest
     from PySide6.QtCore import QPointF, Qt
-    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QDialog
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QDialog, QToolBar
 except ImportError as exc:
     raise unittest.SkipTest(f"PySide6 unavailable: {exc}")
 
@@ -21,6 +21,7 @@ from core.material import Material
 from core.project import Project
 from ui.windows.main_window import MainWindow
 from ui.dialogs.vector_editor_dialog import VectorEditorDialog
+from ui.dialogs.help_dialog import HelpDialog
 from ui.dialogs.bridge_editor_dialog import BridgeEditorDialog
 from core.bridge_editing import Bridge, connectivity
 
@@ -46,6 +47,32 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertTrue(mask.save(str(self.image)))
         self.window = MainWindow(Project("Qt", Material("Mylar", 300, 300, 0.19)))
         self.addCleanup(self.window.deleteLater)
+
+    def test_help_toolbar_and_menu_open_same_offline_guide(self):
+        toolbar = self.window.findChild(QToolBar)
+        action = self.window.help_toolbar_action
+        self.assertIn(action, toolbar.actions())
+        self.assertEqual(action.text(), "Aiuto")
+        self.assertEqual(self.window.help_action.shortcut().toString(), "F1")
+        menus = [item.menu() for item in self.window.menuBar().actions()]
+        self.assertTrue(any(menu and self.window.help_action in menu.actions() for menu in menus))
+        before = self.window.project.modified
+        shown = []
+        def inspect(dialog):
+            self.assertIsInstance(dialog, HelpDialog)
+            text = dialog.guide.toPlainText()
+            for label in ("Importa", "APPLICA MISURE", "GENERA ANTEPRIMA",
+                          "Rigenera automatici", "Applica ponticelli", "GENERA TRACCIATI",
+                          "SVG (.svg)", "DXF (.dxf)", "LightBurn", "PVC"):
+                self.assertIn(label, text)
+            self.assertFalse(dialog.guide.openExternalLinks())
+            shown.append(dialog)
+            return QDialog.DialogCode.Rejected
+        with patch.object(HelpDialog, "exec", inspect):
+            action.trigger()
+            self.window.help_action.trigger()
+        self.assertEqual(len(shown), 2)
+        self.assertEqual(self.window.project.modified, before)
 
     def test_cad_processing_then_save_reopen_delete(self):
         canvas = self.window.canvas

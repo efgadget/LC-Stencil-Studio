@@ -1,6 +1,6 @@
 Unicode true
-Name "LC Stencil Studio 0.10.2 Preview"
-OutFile "..\release\LCStencilStudio-0.10.2-preview-Setup-x64.exe"
+Name "LC Stencil Studio 0.10.3 Preview"
+OutFile "..\release\LCStencilStudio-0.10.3-preview-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\LC Stencil Studio"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -25,7 +25,7 @@ Section "LC Stencil Studio"
   CreateShortCut "$DESKTOP\LC Stencil Studio.lnk" "$INSTDIR\LCStencilStudio.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LCStencilStudio" "DisplayName" "LC Stencil Studio"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LCStencilStudio" "DisplayVersion" "0.10.2-preview"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LCStencilStudio" "DisplayVersion" "0.10.3-preview"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LCStencilStudio" "Publisher" "EF Solution"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LCStencilStudio" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LCStencilStudio" "DisplayIcon" "$INSTDIR\LCStencilStudio.exe"
