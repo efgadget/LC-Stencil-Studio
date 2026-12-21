@@ -337,5 +337,5 @@ class BridgeEditorDialog(QDialog):
         self._draw_start=None
         self._operation(self.session.clear)
 
-    def undo(self): self._operation(self.session.undo)
-    def redo(self): self._operation(self.session.redo)
+    def undo(self): self._operation(self.session.undo,self._selected)
+    def redo(self): self._operation(self.session.redo,self._selected)
