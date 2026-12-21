@@ -1,0 +1,16 @@
+LC Stencil Studio - third-party software notices
+
+The Windows application includes dependencies distributed under their own licenses.
+The included packages' license files are in the third-party directory.
+Python: https://www.python.org/downloads/source/
+PySide6 / Qt / Shiboken: https://code.qt.io/cgit/pyside/pyside-setup.git/
+Qt source: https://download.qt.io/official_releases/qt/6.9/6.9.3/
+Shapely: https://github.com/shapely/shapely/tree/2.1.2
+GEOS: https://libgeos.org/usage/download/
+PyInstaller: https://github.com/pyinstaller/pyinstaller/tree/v6.16.0
+
+The application is packaged as separate DLLs and files rather than an encrypted
+or monolithic executable. Nothing in the application limits rights granted by
+third-party licenses, including modification or reverse engineering of the
+covered libraries for debugging such modifications. The source of Stencil Studio
+is available at https://github.com/efgadget/LC-Stencil-Studio.

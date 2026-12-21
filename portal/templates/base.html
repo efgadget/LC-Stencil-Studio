@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Stencil Studio{% endblock %}</title>
+  <meta name="theme-color" content="#10263d">
+  <meta name="application-name" content="Stencil Studio">
+  <meta name="apple-mobile-web-app-title" content="Stencil Studio">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="{{ url_for('web_manifest') }}">
+  <link rel="icon" href="{{ url_for('static',filename='brand/favicon.ico') }}" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static',filename='brand/icon-32.png') }}">
+  <link rel="icon" type="image/png" sizes="48x48" href="{{ url_for('static',filename='brand/icon-48.png') }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static',filename='brand/apple-touch-icon.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static',filename='studio.css') }}">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+{% block content %}{% endblock %}
+</body>
+</html>

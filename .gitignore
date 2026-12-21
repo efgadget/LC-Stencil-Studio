@@ -23,3 +23,15 @@ dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Portal secrets and development database
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+
+# Windows packaging output
+/release/
+*.spec

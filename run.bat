@@ -9,7 +9,7 @@ echo ===================================
 
 if not exist ".venv\Scripts\activate.bat" (
     echo.
-    echo ERRORE: Ambiente virtuale .venv non trovato!
+    echo ERRORE: Ambiente virtuale .venv non trovato! Esegui setup.bat.
     pause
     exit /b
 )
