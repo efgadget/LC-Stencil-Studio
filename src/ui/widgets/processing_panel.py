@@ -158,8 +158,12 @@ class ProcessingPanel(QWidget):
     def _manual_locked(record):
         return bool(record is not None and record.vector_result is not None and record.vector_result.edited)
 
+    @staticmethod
+    def _bridge_locked(record):
+        return bool(record is not None and record.bridge_settings.get("algorithm") == 2 and record.bridge_settings.get("bridges"))
+
     def _available(self, record):
-        return (record is not None and not self._manual_locked(record)
+        return (record is not None and not self._manual_locked(record) and not self._bridge_locked(record)
                 and record.original.width() * record.original.height() <= self.engine.MAX_PREVIEW_PIXELS)
 
     def _drop_stale(self):
@@ -188,7 +192,7 @@ class ProcessingPanel(QWidget):
         self.controls.setEnabled(available)
         self.generate_button.setEnabled(available)
         self.reset_button.setEnabled(available)
-        self.original_button.setEnabled(record is not None and not self._manual_locked(record))
+        self.original_button.setEnabled(record is not None and not self._manual_locked(record) and not self._bridge_locked(record))
         if record is None:
             self.selected_label.setText("Seleziona un elemento")
             self.status_label.setText("Le modifiche si applicano all'immagine selezionata.")
@@ -207,6 +211,8 @@ class ProcessingPanel(QWidget):
         self.background_tolerance.slider_control.setEnabled(bg_enabled)
         if self._manual_locked(record):
             self.status_label.setText("Tracciati modificati: rimuovili o rigenerali dalla scheda Vettori prima di cambiare la maschera.")
+        elif self._bridge_locked(record):
+            self.status_label.setText("Ponticelli modificabili presenti: rimuovili nell’editor ponticelli prima di cambiare la maschera.")
         elif not available:
             self.status_label.setText("Limite anteprima: 2 milioni di pixel. Riduci l'immagine sorgente prima dell'importazione.")
         elif pending is not None:
@@ -281,7 +287,7 @@ class ProcessingPanel(QWidget):
 
     def show_original(self):
         record = self.engine.active
-        if self._manual_locked(record):
+        if self._manual_locked(record) or self._bridge_locked(record):
             return
         self.cancel_record(record)
         self._error = None

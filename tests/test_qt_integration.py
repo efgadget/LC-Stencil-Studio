@@ -21,6 +21,8 @@ from core.material import Material
 from core.project import Project
 from ui.windows.main_window import MainWindow
 from ui.dialogs.vector_editor_dialog import VectorEditorDialog
+from ui.dialogs.bridge_editor_dialog import BridgeEditorDialog
+from core.bridge_editing import Bridge, connectivity
 
 
 class QtIntegrationTests(unittest.TestCase):
@@ -545,3 +547,135 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertTrue(warn.called)
         self.assertIs(self.window.project,valid)
         self.assertEqual(engine.snapshot(self.window.canvas.get_item_geometry),snapshot)
+
+    def test_bridge_editor_graphical_draw_move_width_and_undo(self):
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        self.assertTrue(canvas.import_image(str(self.image)))
+        record=engine.active
+        raw,w,h=engine.advanced_bridge_source(record)
+        dialog=BridgeEditorDialog(raw,w,h,60.0,120.0,parent=self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.app.processEvents()
+        self.assertEqual(dialog.session.info.islands,1)
+        dialog.mode.setCurrentIndex(1)
+        dialog.width_spin.setValue(3.0) # 2 mm / pixel across a horizontal strip -> 2 pixels
+        view=dialog.view
+        start=view.mapFromScene(QPointF(0.5,30.5))
+        end=view.mapFromScene(QPointF(30.5,30.5))
+        QTest.mouseClick(view.viewport(),Qt.MouseButton.LeftButton,pos=start)
+        QTest.mouseClick(view.viewport(),Qt.MouseButton.LeftButton,pos=end)
+        self.assertEqual(len(dialog.bridges),1)
+        self.assertEqual(dialog.bridges[0],Bridge(0,30,30,30,2))
+        self.assertEqual(dialog.session.info.islands,0)
+        self.assertAlmostEqual(dialog.width_spin.value(),4.0)
+        dialog.mode.setCurrentIndex(0)
+        first=view.mapFromScene(QPointF(20.5,30.5))
+        second=view.mapFromScene(QPointF(20.5,31.5))
+        QTest.mousePress(view.viewport(),Qt.MouseButton.LeftButton,pos=first)
+        QTest.mouseMove(view.viewport(),second,delay=30)
+        QTest.mouseRelease(view.viewport(),Qt.MouseButton.LeftButton,pos=second)
+        self.assertEqual(dialog.bridges[0],Bridge(0,31,30,31,2))
+        dialog.width_spin.setValue(6.0)
+        dialog.change_button.click()
+        self.assertEqual(dialog.bridges[0].width_px,3)
+        dialog.undo_button.click()
+        self.assertEqual(dialog.bridges[0].width_px,2)
+        dialog.redo_button.click()
+        self.assertEqual(dialog.bridges[0].width_px,3)
+        dialog.remove_button.click()
+        self.assertFalse(dialog.bridges)
+        self.assertEqual(dialog.session.info.islands,1)
+        dialog.undo_button.click()
+        self.assertEqual(dialog.session.info.islands,0)
+        dialog.reject()
+        self.assertEqual(record.preview_mode,"original")
+        self.assertEqual(record.bridge_settings,{})
+
+    def test_advanced_bridge_commit_vector_roundtrip_duplicate_and_resize(self):
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        self.assertTrue(canvas.import_image(str(self.image)))
+        self.assertTrue(canvas.set_selected_geometry(x=10,y=20,width=60,height=120,rotation=15,lock_aspect=False))
+        record=engine.active
+        geometry=canvas.get_item_geometry(record.item)
+        self.window.document.set_modified(False)
+        def cancel(dialog):
+            dialog.session.add(Bridge(0,30,30,30,2))
+            return QDialog.DialogCode.Rejected
+        with patch.object(BridgeEditorDialog,"exec",new=cancel):
+            self.window.open_bridge_editor()
+        self.assertFalse(self.window.document.is_modified())
+        self.assertEqual(record.preview_mode,"original")
+        def apply(dialog):
+            dialog.session.add(Bridge(0,30,30,30,2))
+            return QDialog.DialogCode.Accepted
+        with patch.object(BridgeEditorDialog,"exec",new=apply):
+            self.window.open_bridge_editor()
+        self.assertTrue(self.window.document.is_modified())
+        self.assertEqual(record.bridge_settings["algorithm"],2)
+        self.assertEqual(canvas.get_item_geometry(record.item),geometry)
+        mask,w,h=engine.mask_pixels(record)
+        self.assertEqual(connectivity(mask,w,h).islands,0)
+        self.assertFalse(self.window.processing_panel.controls.isEnabled())
+        self.window.restore_original_image()
+        self.assertEqual(record.preview_mode,"bridges")
+        panel=self.window.vector_panel
+        panel.generate()
+        self._wait_for_vector()
+        self.assertEqual(record.vector_result.hole_count,0)
+        self.window.duplicate_selected()
+        duplicate=engine.active
+        self.assertEqual(duplicate.bridge_settings,record.bridge_settings)
+        self.assertIsNot(duplicate.bridge_settings["bridges"],record.bridge_settings["bridges"])
+        self.assertTrue(canvas.set_selected_geometry(width=120,height=240,lock_aspect=False))
+        # Resize scales the existing strips; it never redraws a different mask.
+        self.assertEqual(engine.mask_pixels(duplicate)[0],mask)
+        def replace(dialog):
+            self.assertAlmostEqual(dialog.sy,4)
+            self.assertAlmostEqual(dialog._effective_width(dialog.bridges[0]),8)
+            dialog.session.change(0,Bridge(0,31,30,31,2))
+            return QDialog.DialogCode.Accepted
+        with patch.object(BridgeEditorDialog,"exec",new=replace):
+            self.window.open_bridge_editor()
+        self.assertIsNone(duplicate.vector_result)
+        self.assertNotEqual(record.bridge_settings,duplicate.bridge_settings)
+        snapshot=engine.snapshot(canvas.get_item_geometry)
+        pixels=[engine.mask_pixels(r)[0] for r in engine.records]
+        target=self.root / "advanced-bridges.lcs"
+        self.assertTrue(self.window._save_to(str(target)))
+        self.image.unlink()
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(target),"")):
+            self.window.open_project()
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),snapshot)
+        self.assertEqual([engine.mask_pixels(r)[0] for r in engine.records],pixels)
+        self.assertIsNotNone(engine.records[0].vector_result)
+        def clear(dialog):
+            dialog.session.clear()
+            return QDialog.DialogCode.Accepted
+        with patch.object(BridgeEditorDialog,"exec",new=clear):
+            self.window.open_bridge_editor()
+        self.assertTrue(self.window.processing_panel.controls.isEnabled())
+        self.assertFalse(engine.active.bridge_settings["bridges"])
+
+    def test_invalid_advanced_bridge_file_does_not_replace_project(self):
+        import json
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        self.assertTrue(canvas.import_image(str(self.image)))
+        record=engine.active
+        self.assertTrue(engine.commit_advanced_bridges(record,(Bridge(0,30,30,30,1),),record.raster_revision))
+        target=self.root / "good-bridges.lcs"
+        self.assertTrue(self.window._save_to(str(target)))
+        active=self.window.project
+        snapshot=engine.snapshot(canvas.get_item_geometry)
+        data=json.loads(target.read_text())
+        data["project"]["elements"][0]["stencil_preview"]["bridge"]["bridges"][0]["width_px"]=100000
+        bad=self.root / "bad-bridges.lcs"
+        bad.write_text(json.dumps(data))
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(bad),"")),patch.object(QMessageBox,"warning") as warn:
+            self.window.open_project()
+        self.assertTrue(warn.called)
+        self.assertIs(self.window.project,active)
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),snapshot)

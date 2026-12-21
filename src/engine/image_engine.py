@@ -1,6 +1,7 @@
 """Artwork collection and independent, non-destructive stencil previews."""
 import base64
 import hashlib
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
@@ -10,6 +11,7 @@ from PySide6.QtCore import Qt, QBuffer, QIODevice, QByteArray
 
 from ui.widgets.resize_pixmap_item import ResizablePixmapItem
 from engine.bridge_engine import add_island_bridges
+from core.bridge_editing import parse_bridges, render_bridges
 from core.vector_tracing import VectorResult, trace_mask
 from core.vector_editing import validate_edited
 from core.raster_processing import (DEFAULT_SETTINGS, MAX_PREVIEW_PIXELS,
@@ -37,7 +39,7 @@ class ImageRecord:
 
     def state(self):
         state = {"mode": self.preview_mode, "threshold": self.threshold,
-                 "bridge": dict(self.bridge_settings),
+                 "bridge": deepcopy(self.bridge_settings),
                  "processing": dict(self.processing)}
         if self.vector_result is not None:
             state["vector"] = {"algorithm": 2 if self.vector_result.edited else 1, "only": self.vector_only}
@@ -186,7 +188,7 @@ class ImageEngine:
         clone.item.setPos(item.pos().x() + 10, item.pos().y() + 10)
         clone.threshold = record.threshold
         clone.preview_mode = record.preview_mode
-        clone.bridge_settings = dict(record.bridge_settings)
+        clone.bridge_settings = deepcopy(record.bridge_settings)
         clone.processing = dict(record.processing)
         self._append(clone)
         if record.vector_result is not None:
@@ -387,6 +389,30 @@ class ImageEngine:
         self.active.bridge_settings = {}
         return True
 
+    def advanced_bridge_source(self, record):
+        if not self.contains_record(record):
+            raise ValueError("Seleziona un'immagine")
+        raw, width, height = self.source_rgba(record)
+        return process_rgba(raw, width, height, record.threshold, record.processing), width, height
+
+    def commit_advanced_bridges(self, record, bridges, revision, base=None):
+        """Rebuild from the threshold mask; preserve immutable original pixels."""
+        if (not self.contains_record(record) or revision != record.raster_revision
+                or (record.vector_result is not None and record.vector_result.edited)):
+            return False
+        raw, width, height = self.advanced_bridge_source(record) if base is None else base
+        mask = render_bridges(raw, width, height, bridges)
+        if (width, height) != (record.original.width(), record.original.height()):
+            raise ValueError("Dimensioni ponticelli non valide")
+        pixmap = QPixmap.fromImage(self.mask_image(mask,width,height))
+        if pixmap.isNull():
+            raise ValueError("Impossibile mostrare i ponticelli")
+        self._invalidate_vector(record)
+        record.item.setPixmap(pixmap)
+        record.preview_mode = "bridges"
+        record.bridge_settings = {"algorithm": 2, "bridges": [b.state() for b in bridges]}
+        return True
+
     def preview_bridges(self, image_width_mm, bridge_width_mm, orientation="horizontal"):
         """Raster preview only. Physical dimensions refer to the unrotated image."""
         if not 0 < float(image_width_mm) < float("inf") or not 0 < float(bridge_width_mm) < float("inf"):
@@ -436,9 +462,19 @@ class ImageEngine:
             self.active.threshold = threshold
             self.active.processing = settings
             try:
-                self.preview_bridges(float(bridge["image_width_mm"]),
-                                     float(bridge["bridge_width_mm"]),
-                                     bridge["orientation"])
+                if not isinstance(bridge, dict):
+                    raise ValueError("Impostazioni ponticelli non valide")
+                algorithm = bridge.get("algorithm", 1)
+                if type(algorithm) is not int or algorithm not in (1, 2):
+                    raise ValueError("Algoritmo ponticelli non valido")
+                if algorithm == 2:
+                    bridges = parse_bridges(bridge["bridges"])
+                    if not self.commit_advanced_bridges(self.active, bridges, self.active.raster_revision):
+                        raise ValueError("Impossibile ripristinare i ponticelli")
+                else:
+                    self.preview_bridges(float(bridge["image_width_mm"]),
+                                         float(bridge["bridge_width_mm"]),
+                                         bridge["orientation"])
             except (KeyError, TypeError, ValueError):
                 self.active.threshold = old_threshold
                 self.active.processing = old_settings

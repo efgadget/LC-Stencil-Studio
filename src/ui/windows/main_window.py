@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.4-dev
+Release 0.9.5-dev
 """
 
 from pathlib import Path
@@ -17,6 +17,8 @@ from PySide6.QtCore import Qt
 from ui.widgets.canvas import Canvas
 from ui.widgets.processing_panel import ProcessingPanel
 from ui.widgets.vector_panel import VectorPanel
+from ui.dialogs.bridge_editor_dialog import BridgeEditorDialog
+from core.bridge_editing import parse_bridges
 from ui.dialogs.new_project_dialog import NewProjectDialog
 from engine.document_engine import DocumentEngine
 from core.version import APP_VERSION
@@ -81,6 +83,7 @@ class MainWindow(QMainWindow):
         for text, slot in [
             ("Elaborazione immagine", self.show_processing_panel),
             ("Vettorizzazione automatica", self.show_vector_panel),
+            ("Editor ponticelli avanzati", self.open_bridge_editor),
             ("Converti in bianco e nero...", self.convert_to_stencil_preview),
             ("Ripristina immagine originale", self.restore_original_image),
             ("Anteprima ponticelli automatici...", self.preview_auto_bridges),
@@ -248,8 +251,43 @@ class MainWindow(QMainWindow):
             return True
         return False
 
+    def _advanced_bridge_locked(self):
+        record = self.canvas.image_engine.active
+        if record is not None and record.bridge_settings.get("algorithm") == 2 and record.bridge_settings.get("bridges"):
+            self.statusBar().showMessage("Rimuovi i ponticelli modificabili nell’editor prima di cambiare la maschera.", 6000)
+            return True
+        return False
+
+    def open_bridge_editor(self):
+        if self._manual_vector_locked() or self._preview_busy():
+            return
+        engine = self.canvas.image_engine
+        record = engine.active
+        if record is None:
+            QMessageBox.information(self, "Ponticelli", "Seleziona o importa un'immagine.")
+            return
+        revision = record.raster_revision
+        try:
+            base = engine.advanced_bridge_source(record)
+            geometry = self.canvas.get_item_geometry(record.item)
+            saved = record.bridge_settings
+            advanced = saved.get("algorithm") == 2
+            bridges = parse_bridges(saved["bridges"]) if advanced else ()
+            dialog = BridgeEditorDialog(*base, geometry["width"], geometry["height"], bridges,
+                                        legacy=record.preview_mode == "bridges" and not advanced, parent=self)
+            if dialog.exec() != dialog.DialogCode.Accepted:
+                return
+            if advanced and dialog.bridges == bridges:
+                return
+            if engine.commit_advanced_bridges(record, dialog.bridges, revision, base=base):
+                self._mark_preview_changed()
+                self.processing_panel.refresh()
+                self.statusBar().showMessage(f"Ponticelli: {len(dialog.bridges)}; isole residue: {dialog.session.info.islands}.", 7000)
+        except (ValueError,TypeError,KeyError) as exc:
+            QMessageBox.warning(self,"Ponticelli",str(exc))
+
     def convert_to_stencil_preview(self):
-        if self._manual_vector_locked():
+        if self._manual_vector_locked() or self._advanced_bridge_locked():
             return
         if self._preview_busy():
             return
@@ -272,7 +310,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Stencil", str(exc))
 
     def restore_original_image(self):
-        if self._manual_vector_locked():
+        if self._manual_vector_locked() or self._advanced_bridge_locked():
             return
         self.processing_panel.cancel_record(self.canvas.image_engine.active)
         if self.canvas.image_engine.restore_original():
@@ -283,7 +321,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Stencil", "Nessuna immagine da ripristinare.")
 
     def preview_auto_bridges(self):
-        if self._manual_vector_locked():
+        if self._manual_vector_locked() or self._advanced_bridge_locked():
             return
         if self._preview_busy():
             return
@@ -338,7 +376,7 @@ class MainWindow(QMainWindow):
             ("Importa", self.import_image), ("Centra", self.center_selected),
             ("Duplica", self.duplicate_selected), ("Elimina", self.delete_selected),
             ("Reset", self.reset_selected), ("Adatta materiale", self.fit_selected),
-            ("Stencil", self.show_processing_panel), ("Vettori", self.show_vector_panel),
+            ("Stencil", self.show_processing_panel), ("Ponticelli", self.open_bridge_editor), ("Vettori", self.show_vector_panel),
         ]:
             action = QAction(text, self)
             action.triggered.connect(slot)
@@ -385,6 +423,9 @@ class MainWindow(QMainWindow):
         self.right_tabs.setMaximumWidth(360)
         self.right_tabs.addTab(right_container, "CAD")
         self.processing_panel = ProcessingPanel(self.canvas.image_engine, self._mark_preview_changed)
+        bridge_button = QPushButton("EDITOR PONTICELLI")
+        bridge_button.clicked.connect(self.open_bridge_editor)
+        self.processing_panel.layout().insertWidget(self.processing_panel.layout().count()-1,bridge_button)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.processing_panel)
