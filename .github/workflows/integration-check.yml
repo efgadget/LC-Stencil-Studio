@@ -71,10 +71,10 @@ jobs:
           if (!(Test-Path $nsis)) { $nsis = (Get-Command makensis.exe -ErrorAction Stop).Source }
           & $nsis packaging\stencil.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -Path dist\LCStencilStudio -DestinationPath release\LCStencilStudio-0.10.3-preview-Portable-x64.zip
+          Compress-Archive -Path dist\LCStencilStudio -DestinationPath release\LCStencilStudio-0.10.4-preview-Portable-x64.zip
       - name: Smoke test silent installation and uninstallation
         run: |
-          $pkg = (Resolve-Path release\LCStencilStudio-0.10.3-preview-Setup-x64.exe).Path
+          $pkg = (Resolve-Path release\LCStencilStudio-0.10.4-preview-Setup-x64.exe).Path
           $p = Start-Process -FilePath $pkg -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Installation failed' }
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\LC Stencil Studio'
@@ -113,9 +113,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.10.3-preview
+          tag=v0.10.4-preview
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'Preview already exists; existing release is not overwritten.'
           else
-            gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'LC Stencil Studio 0.10.3 Preview - Windows x64' --prerelease --notes 'Windows preview with an offline Italian quick-start guide accessible from the Aiuto toolbar, menu and F1, alongside the existing editor and license checking. Unsigned preview: check SHA256SUMS.txt before installing. Real workstation and laser testing remain required.'
+            gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'LC Stencil Studio 0.10.4 Preview - Windows x64' --prerelease --notes 'Windows preview fixing the Materials menu: presets and custom sheet dimensions, non-destructive sheet changes, project persistence and kerf reset. Includes offline Italian quick-start guide and existing features. Unsigned preview: check SHA256SUMS.txt before installing. Real workstation and laser testing remain required.'
           fi

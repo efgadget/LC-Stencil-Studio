@@ -22,6 +22,7 @@ from core.project import Project
 from ui.windows.main_window import MainWindow
 from ui.dialogs.vector_editor_dialog import VectorEditorDialog
 from ui.dialogs.help_dialog import HelpDialog
+from ui.dialogs.material_dialog import MaterialDialog
 from ui.dialogs.bridge_editor_dialog import BridgeEditorDialog
 from core.bridge_editing import Bridge, connectivity
 
@@ -73,6 +74,89 @@ class QtIntegrationTests(unittest.TestCase):
             self.window.help_action.trigger()
         self.assertEqual(len(shown), 2)
         self.assertEqual(self.window.project.modified, before)
+
+
+    def test_material_menu_and_toolbar_cancel_preserves_project(self):
+        window = self.window
+        self.assertIn(window.material_menu.menuAction(), window.menuBar().actions())
+        self.assertIn(window.material_action, window.material_menu.actions())
+        self.assertIn(window.material_toolbar_action, window.findChild(QToolBar).actions())
+        before = window.project.material
+        shown = []
+        def cancel(dialog):
+            self.assertIsInstance(dialog, MaterialDialog)
+            dialog.preset.setCurrentIndex(dialog.preset.findText("Mylar A4"))
+            self.assertEqual((dialog.width.value(), dialog.height.value()), (210, 297))
+            dialog.name.clear()
+            self.assertFalse(dialog.apply_button.isEnabled())
+            shown.append(True)
+            return QDialog.DialogCode.Rejected
+        with patch.object(MaterialDialog, "exec", cancel):
+            window.material_action.trigger()
+            window.material_toolbar_action.trigger()
+        self.assertEqual(len(shown), 2)
+        self.assertIs(window.project.material, before)
+        self.assertFalse(window.project.modified)
+
+    def test_apply_material_preserves_layers_vectors_and_persists(self):
+        from engine.export_engine import collect_design
+        window = self.window
+        canvas = window.canvas
+        engine = canvas.image_engine
+        self.assertTrue(canvas.import_image(str(self.image)))
+        self.assertTrue(canvas.set_selected_geometry(x=0, y=0, width=60, height=60))
+        self.assertTrue(engine.apply_threshold())
+        window.refresh_properties()
+        window.vector_panel.generate()
+        self._wait_for_vector()
+        record = engine.active
+        self.assertIsNotNone(record.vector_result)
+        vector = record.vector_result
+        snapshot = engine.snapshot(canvas.get_item_geometry)
+        sheet = canvas.canvas_engine.material_item
+        window.project.kerf_mm = 0.1
+        window.project.modified = False
+
+        def apply(dialog):
+            dialog.preset.setCurrentIndex(dialog.preset.findText("Mylar A3"))
+            self.assertEqual(dialog.thickness.value(), 0.19)
+            dialog.name.setText("Foglio personalizzato")
+            dialog.width.setValue(320)
+            dialog.height.setValue(240)
+            dialog.thickness.setValue(0.25)
+            dialog.apply_button.click()
+            return dialog.result()
+        with patch.object(MaterialDialog, "exec", apply):
+            window.material_action.trigger()
+        expected = Material("Foglio personalizzato", 320, 240, 0.25)
+        self.assertEqual(window.project.material, expected)
+        self.assertIs(canvas.canvas_engine.material_item, sheet)
+        self.assertEqual(canvas.material_rect().width(), 320)
+        self.assertEqual(canvas.material_rect().height(), 240)
+        self.assertEqual(canvas.material_rect().center(), QPointF(0, 0))
+        self.assertIs(engine.active, record)
+        self.assertIs(record.vector_result, vector)
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry), snapshot)
+        self.assertTrue(window.project.modified)
+        self.assertEqual(window.project.kerf_mm, 0)
+        design = collect_design(canvas)
+        self.assertEqual((design.width, design.height), (320, 240))
+        target = self.root / "material.lcs"
+        self.assertTrue(window._save_to(str(target)))
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(target), "")):
+            window.open_project()
+        self.assertEqual(window.project.material, expected)
+        self.assertEqual(canvas.material_rect().width(), 320)
+        self.assertEqual(canvas.material_rect().height(), 240)
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry), snapshot)
+        self.assertFalse(window.project.modified)
+
+        # Applying the same material does not invalidate a measured kerf.
+        window.project.kerf_mm = 0.1
+        with patch.object(MaterialDialog, "exec", return_value=QDialog.DialogCode.Accepted):
+            self.assertFalse(window.edit_material())
+        self.assertEqual(window.project.kerf_mm, 0.1)
+        self.assertFalse(window.project.modified)
 
     def test_cad_processing_then_save_reopen_delete(self):
         canvas = self.window.canvas

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QTextBrowser, Q
 _GUIDE = """
 <h2>1. Crea il progetto e importa l'immagine</h2>
 <p><b>File → Nuovo Progetto</b> (Ctrl+N): assegna un nome e scegli il formato del materiale.
-Premi <b>Crea Progetto</b>. Dalla toolbar premi <b>Importa</b> e scegli un file PNG, JPG, JPEG o BMP.
+Premi <b>Crea Progetto</b>. Puoi cambiare il formato anche dopo: <b>Materiali → Imposta materiale</b>, scegli un preset o inserisci larghezza, altezza e spessore. Il disegno non viene ridimensionato. Dalla toolbar premi <b>Importa</b> e scegli un file PNG, JPG, JPEG o BMP.
 Per iniziare usa un'immagine semplice, ad esempio una lettera O nera su fondo bianco.</p>
 <h2>2. Imposta dimensioni e posizione (CAD)</h2>
 <p>Seleziona l'immagine sul foglio o nell'elenco Livelli. Nella scheda <b>CAD</b>, imposta larghezza e altezza in mm, posizione X/Y e rotazione. Lascia attivo <b>Mantieni proporzioni</b> per non deformare l'immagine. Premi <b>APPLICA MISURE</b>, quindi <b>Centra</b> oppure <b>Adatta materiale</b> se necessario. Verifica che il disegno sia interamente nel foglio.</p>

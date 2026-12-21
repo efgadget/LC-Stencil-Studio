@@ -190,6 +190,23 @@ class Canvas(QGraphicsView):
         self.select_item(selected)
         self.geometryChanged.emit()
 
+    def change_material(self, material):
+        """Resize only the sheet; keep every artwork record and transform."""
+        item = self.canvas_engine.material_item
+        if item is None or material == self.project.material:
+            return False
+        if (not material.name.strip()
+                or not all(math.isfinite(v) for v in (material.width, material.height, material.thickness))
+                or min(material.width, material.height) <= 0 or material.thickness < 0):
+            return False
+        item.setRect(0, 0, material.width, material.height)
+        item.setPos(-material.width / 2, -material.height / 2)
+        self.project.material = material
+        self.project.kerf_mm = 0.0
+        self.project.modified = True
+        self.geometryChanged.emit()
+        return True
+
     def material_rect(self):
         item = self.canvas_engine.material_item
         return item.mapRectToScene(item.rect()) if item is not None else None

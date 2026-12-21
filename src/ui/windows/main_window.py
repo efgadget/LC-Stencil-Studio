@@ -23,6 +23,7 @@ from ui.dialogs.new_project_dialog import NewProjectDialog
 from ui.dialogs.group_dialog import GroupDialog
 from ui.dialogs.kerf_dialog import KerfDialog
 from ui.dialogs.help_dialog import HelpDialog
+from ui.dialogs.material_dialog import MaterialDialog
 from core.kerf import compensate_design
 from core.layers import OPERATIONS
 from engine.document_engine import DocumentEngine
@@ -106,7 +107,10 @@ class MainWindow(QMainWindow):
             action = QAction(text, self)
             action.triggered.connect(slot)
             stencil_menu.addAction(action)
-        menubar.addMenu("Materiali")
+        self.material_menu = menubar.addMenu("Materiali")
+        self.material_action = self.material_menu.addAction("Imposta materiale…")
+        self.material_action.setToolTip("Scegli il materiale e modifica le dimensioni del foglio")
+        self.material_action.triggered.connect(self.edit_material)
         tools_menu = menubar.addMenu("Strumenti")
         center_action = QAction("Centra selezione", self)
         center_action.triggered.connect(self.center_selected)
@@ -120,6 +124,30 @@ class MainWindow(QMainWindow):
         self.help_action.setToolTip("Aiuto: dall’immagine al file per il laser (F1)")
         self.help_action.triggered.connect(self.show_help)
         self.help_menu.addAction(self.help_action)
+
+    def edit_material(self):
+        dialog = MaterialDialog(self.project.material, self.project.kerf_mm, self)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return False
+        material = dialog.get_material()
+        if material == self.project.material:
+            return False
+        # The sheet alone changes; never clear the scene or rebuild artwork.
+        if not self.canvas.change_material(material):
+            return False
+        self.refresh_properties()
+        self.canvas.fit_material()
+        bounds = self.canvas.material_rect()
+        outside = any(
+            record.layer.visible and not bounds.contains(
+                record.item.mapRectToScene(record.item.artwork_rect()))
+            for record in self.canvas.image_engine.records
+        )
+        message = f"Materiale: {material.name} — {material.size}"
+        if outside:
+            message += " | Alcuni disegni escono dal foglio: controlla le posizioni."
+        self.statusBar().showMessage(message, 10000)
+        return True
 
     def show_help(self):
         HelpDialog(self).exec()
@@ -475,6 +503,10 @@ class MainWindow(QMainWindow):
             action.triggered.connect(slot)
             toolbar.addAction(action)
         toolbar.addSeparator()
+        self.material_toolbar_action = QAction("Materiali", self)
+        self.material_toolbar_action.setToolTip("Imposta il materiale del progetto")
+        self.material_toolbar_action.triggered.connect(self.edit_material)
+        toolbar.addAction(self.material_toolbar_action)
         self.help_toolbar_action = QAction("Aiuto", self)
         self.help_toolbar_action.setToolTip("Apri la guida rapida (F1)")
         self.help_toolbar_action.triggered.connect(self.show_help)
