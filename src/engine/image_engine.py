@@ -5,11 +5,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtGui import QPixmap, QImage, QPainter, qRgb, qGray
+from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtCore import Qt, QBuffer, QIODevice, QByteArray
 
 from ui.widgets.resize_pixmap_item import ResizablePixmapItem
 from engine.bridge_engine import add_island_bridges
+from core.raster_processing import (DEFAULT_SETTINGS, MAX_PREVIEW_PIXELS,
+                                    normalize_settings, process_rgba)
 
 
 @dataclass
@@ -25,14 +27,16 @@ class ImageRecord:
     threshold: int = 128
     preview_mode: str = "original"
     bridge_settings: dict = field(default_factory=dict)
+    processing: dict = field(default_factory=lambda: dict(DEFAULT_SETTINGS))
 
     def state(self):
         return {"mode": self.preview_mode, "threshold": self.threshold,
-                "bridge": dict(self.bridge_settings)}
+                "bridge": dict(self.bridge_settings),
+                "processing": dict(self.processing)}
 
 
 class ImageEngine:
-    MAX_PREVIEW_PIXELS = 2_000_000
+    MAX_PREVIEW_PIXELS = MAX_PREVIEW_PIXELS
 
     def __init__(self, scene):
         self.scene = scene
@@ -170,6 +174,7 @@ class ImageEngine:
         clone.threshold = record.threshold
         clone.preview_mode = record.preview_mode
         clone.bridge_settings = dict(record.bridge_settings)
+        clone.processing = dict(record.processing)
         return self._append(clone)
 
     def snapshot(self, geometry_for):
@@ -219,39 +224,77 @@ class ImageEngine:
         for record in self.records:
             self.scene.addItem(record.item)
 
-    def _binary_image(self, threshold):
-        if not self.has_image() or self.original_pixmap is None:
-            raise ValueError("Seleziona un'immagine")
-        original = self.original_pixmap.toImage()
-        if original.isNull():
-            raise ValueError("Immagine non valida")
-        if original.width() * original.height() > self.MAX_PREVIEW_PIXELS:
-            raise ValueError("Anteprima: immagine troppo grande (massimo 2 milioni di pixel)")
-        result = QImage(original.size(), QImage.Format.Format_RGB32)
-        result.fill(Qt.GlobalColor.white)
-        painter = QPainter(result)
-        try:
-            painter.drawImage(0, 0, original)
-        finally:
-            painter.end()
-        for y in range(result.height()):
-            for x in range(result.width()):
-                value = 0 if qGray(result.pixel(x, y)) < threshold else 255
-                result.setPixel(x, y, qRgb(value, value, value))
-        return result
+    def contains_record(self, record):
+        return any(candidate is record for candidate in self.records)
 
-    def apply_threshold(self, threshold=128):
+    @staticmethod
+    def source_rgba(record):
+        """Copy original pixels on the GUI thread; workers receive only bytes."""
+        if record is None:
+            raise ValueError("Seleziona un'immagine")
+        image = record.original.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+        width, height = image.width(), image.height()
+        if image.isNull():
+            raise ValueError("Immagine non valida")
+        if width * height > MAX_PREVIEW_PIXELS:
+            raise ValueError("Anteprima: immagine troppo grande (massimo 2 milioni di pixel)")
+        raw = bytes(image.constBits())
+        stride = image.bytesPerLine()
+        if stride != width * 4:
+            raw = b"".join(raw[y * stride:y * stride + width * 4] for y in range(height))
+        return raw, width, height
+
+    @staticmethod
+    def mask_image(mask, width, height):
+        """Own the grayscale buffer, including Qt-aligned row padding."""
+        if len(mask) != width * height:
+            raise ValueError("Anteprima incompleta")
+        image = QImage(width, height, QImage.Format.Format_Grayscale8)
+        if image.isNull():
+            raise ValueError("Impossibile creare l'anteprima")
+        image.fill(255)
+        data = image.bits()
+        stride = image.bytesPerLine()
+        if stride == width:
+            data[:len(mask)] = mask
+        else:
+            for y in range(height):
+                data[y * stride:y * stride + width] = mask[y * width:(y + 1) * width]
+        return image
+
+    def apply_processed_mask(self, record, mask, width, height, threshold, settings):
+        """Commit a worker result to the original record, never another selection."""
+        if not self.contains_record(record):
+            return False
+        if (width, height) != (record.original.width(), record.original.height()):
+            raise ValueError("Dimensioni anteprima non valide")
+        settings = normalize_settings(settings)
+        image = self.mask_image(mask, width, height)
+        pixmap = QPixmap.fromImage(image)
+        if pixmap.isNull():
+            raise ValueError("Impossibile mostrare l'anteprima")
+        record.item.setPixmap(pixmap)
+        record.threshold = threshold
+        record.processing = settings
+        record.preview_mode = "threshold"
+        record.bridge_settings = {}
+        return True
+
+    def _binary_image(self, threshold):
+        record = self.active
+        raw, width, height = self.source_rgba(record)
+        mask = process_rgba(raw, width, height, threshold, record.processing)
+        return self.mask_image(mask, width, height)
+
+    def apply_threshold(self, threshold=128, settings=None):
         threshold = int(threshold)
-        if not 0 <= threshold <= 255:
-            raise ValueError("Soglia non valida")
         if not self.has_image():
             return False
-        result = self._binary_image(threshold)
-        self.image_item.setPixmap(QPixmap.fromImage(result))
-        self.active.threshold = threshold
-        self.active.preview_mode = "threshold"
-        self.active.bridge_settings = {}
-        return True
+        record = self.active
+        settings = normalize_settings(record.processing if settings is None else settings)
+        raw, width, height = self.source_rgba(record)
+        mask = process_rgba(raw, width, height, threshold, settings)
+        return self.apply_processed_mask(record, mask, width, height, threshold, settings)
 
     def restore_original(self):
         if not self.has_image() or self.original_pixmap is None:
@@ -281,7 +324,8 @@ class ImageEngine:
 
     def preview_state(self):
         return self.active.state() if self.active is not None else {
-            "mode": "original", "threshold": 128, "bridge": {}}
+            "mode": "original", "threshold": 128, "bridge": {},
+            "processing": dict(DEFAULT_SETTINGS)}
 
     def restore_preview(self, state):
         """Recreate a saved preview from the original, not from processed pixels."""
@@ -290,22 +334,27 @@ class ImageEngine:
         threshold = int(state.get("threshold", 128))
         if not 0 <= threshold <= 255:
             raise ValueError("Soglia salvata non valida")
+        settings = normalize_settings(state.get("processing"))
         mode = state.get("mode", "original")
         if mode == "original":
             self.restore_original()
             self.active.threshold = threshold
+            self.active.processing = settings
         elif mode == "threshold":
-            self.apply_threshold(threshold)
+            self.apply_threshold(threshold, settings)
         elif mode == "bridges":
             bridge = state.get("bridge", {})
             old_threshold = self.threshold
+            old_settings = self.active.processing
             self.active.threshold = threshold
+            self.active.processing = settings
             try:
                 self.preview_bridges(float(bridge["image_width_mm"]),
                                      float(bridge["bridge_width_mm"]),
                                      bridge["orientation"])
             except (KeyError, TypeError, ValueError):
                 self.active.threshold = old_threshold
+                self.active.processing = old_settings
                 raise
         else:
             raise ValueError("Anteprima salvata non riconosciuta")

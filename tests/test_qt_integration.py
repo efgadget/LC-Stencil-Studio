@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 try:
     from PySide6.QtGui import QImage, QColor
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 except ImportError as exc:
     raise unittest.SkipTest(f"PySide6 unavailable: {exc}")
@@ -216,3 +217,87 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertIs(self.window.project, current)
         self.assertIs(self.window.document.get_project(), current)
         self.assertEqual(canvas.image_engine.snapshot(canvas.get_item_geometry), current_snapshot)
+
+    def _wait_for_preview(self):
+        panel = self.window.processing_panel
+        for _ in range(300):
+            if not panel.has_pending() and panel._running is None:
+                return
+            QTest.qWait(20)
+        self.fail("Preview worker timed out")
+
+    def test_live_processing_independent_persisted_and_non_destructive(self):
+        canvas = self.window.canvas
+        engine = canvas.image_engine
+        panel = self.window.processing_panel
+        self.assertTrue(canvas.import_image(str(self.image)))
+        original = engine.active
+        self.window.show_processing_panel()
+        self.assertEqual(self.window.right_tabs.currentIndex(), 1)
+        panel.threshold.setValue(170)
+        panel.brightness.setValue(20)
+        panel.contrast.setValue(15)
+        panel.invert.setChecked(True)
+        self.assertTrue(panel.has_pending())
+        self.assertFalse(self.window._save_to(str(self.root / "pending.lcs")))
+        self._wait_for_preview()
+        self.assertEqual(original.processing["brightness"], 20)
+        self.assertEqual(original.threshold, 170)
+        self.assertEqual(original.item.pixmap().toImage().pixelColor(0, 0).red(), 0)
+        self.assertEqual(original.original.toImage().pixelColor(0, 0).red(), 255)
+        self.window.duplicate_selected()
+        duplicate = engine.active
+        self.assertIsNot(duplicate, original)
+        panel.invert.setChecked(False)
+        panel.remove_background.setChecked(True)
+        panel.min_white_area.setValue(101)
+        # Switch selection before the pending duplicate preview finishes.
+        self.window.elements_list.setCurrentRow(0)
+        self.assertIs(engine.active, original)
+        self._wait_for_preview()
+        self.assertTrue(original.processing["invert"])
+        self.assertFalse(duplicate.processing["invert"])
+        self.assertTrue(duplicate.processing["remove_background"])
+        self.assertEqual(duplicate.item.pixmap().toImage().pixelColor(30, 30).red(), 0)
+        target = self.root / "processed.lcs"
+        before = engine.snapshot(canvas.get_item_geometry)
+        self.assertTrue(self.window._save_to(str(target)))
+        self.image.unlink()
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(target), "")):
+            self.window.open_project()
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry), before)
+        self.assertEqual(engine.active.item.pixmap().toImage().pixelColor(0, 0).red(), 0)
+        self.window.elements_list.setCurrentRow(1)
+        self.assertFalse(panel.invert.isChecked())
+        self.assertEqual(panel.min_white_area.value(), 101)
+        self.assertEqual(engine.active.item.pixmap().toImage().pixelColor(30, 30).red(), 0)
+
+    def test_pending_preview_cancel_and_bridges_use_processed_mask(self):
+        canvas = self.window.canvas
+        engine = canvas.image_engine
+        panel = self.window.processing_panel
+        self.assertTrue(canvas.import_image(str(self.image)))
+        panel.brightness.setValue(10)
+        self._wait_for_preview()
+        self.assertGreaterEqual(engine.preview_bridges(60.0, 2.0), 1)
+        self.assertEqual(engine.active.processing["brightness"], 10)
+        self.window.refresh_properties()
+        panel.min_white_area.setValue(101)
+        self._wait_for_preview()
+        self.assertEqual(engine.preview_mode, "threshold")
+        self.assertEqual(engine.active.bridge_settings, {})
+        self.assertEqual(engine.preview_bridges(60.0, 2.0), 0)
+        self.window.refresh_properties()
+        panel.invert.setChecked(True)
+        self.assertTrue(panel.has_pending())
+        panel.show_original()
+        QTest.qWait(200)
+        self._wait_for_preview()
+        self.assertEqual(engine.preview_mode, "original")
+        self.assertFalse(engine.active.processing["invert"])
+        panel.contrast.setValue(30)
+        self.assertTrue(panel.has_pending())
+        self.window.delete_selected()
+        QTest.qWait(200)
+        self._wait_for_preview()
+        self.assertEqual(engine.records, [])

@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Canvas Widget
-Release 0.9.1-dev
+Release 0.9.2-dev
 """
 
 import math

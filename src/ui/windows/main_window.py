@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.1-dev
+Release 0.9.2-dev
 """
 
 from pathlib import Path
@@ -9,12 +9,13 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QListWidget, QHBoxLayout, QVBoxLayout, QFormLayout,
     QToolBar, QStatusBar, QFileDialog, QDoubleSpinBox, QCheckBox, QPushButton,
-    QGroupBox, QMessageBox, QInputDialog, QListWidgetItem, QLabel
+    QGroupBox, QMessageBox, QInputDialog, QListWidgetItem, QLabel, QTabWidget, QScrollArea
 )
 from PySide6.QtGui import QAction
 from PySide6.QtCore import Qt
 
 from ui.widgets.canvas import Canvas
+from ui.widgets.processing_panel import ProcessingPanel
 from ui.dialogs.new_project_dialog import NewProjectDialog
 from engine.document_engine import DocumentEngine
 from core.version import APP_VERSION
@@ -77,6 +78,7 @@ class MainWindow(QMainWindow):
         view_menu.addAction(fit_action)
         stencil_menu = menubar.addMenu("Stencil")
         for text, slot in [
+            ("Elaborazione immagine", self.show_processing_panel),
             ("Converti in bianco e nero...", self.convert_to_stencil_preview),
             ("Ripristina immagine originale", self.restore_original_image),
             ("Anteprima ponticelli automatici...", self.preview_auto_bridges),
@@ -187,6 +189,9 @@ class MainWindow(QMainWindow):
         return self._save_to(filename)
 
     def _save_to(self, filename):
+        if self.processing_panel.has_pending():
+            self.statusBar().showMessage("Attendi il completamento delle anteprime prima di salvare.", 5000)
+            return False
         elements, assets, selected_id = self.canvas.image_engine.snapshot(
             self.canvas.get_item_geometry)
         ok = self.document.save_scene_project(filename, elements, assets, selected_id)
@@ -221,7 +226,19 @@ class MainWindow(QMainWindow):
     def _mark_preview_changed(self):
         self.document.set_modified(True)
 
+    def show_processing_panel(self):
+        self.right_tabs.setCurrentIndex(1)
+
+    def _preview_busy(self):
+        record = self.canvas.image_engine.active
+        if record is not None and self.processing_panel.has_pending(record):
+            self.statusBar().showMessage("Attendi il completamento dell’anteprima.", 5000)
+            return True
+        return False
+
     def convert_to_stencil_preview(self):
+        if self._preview_busy():
+            return
         engine = self.canvas.image_engine
         if not engine.has_image():
             QMessageBox.information(self, "Stencil", "Seleziona o importa un'immagine.")
@@ -235,18 +252,23 @@ class MainWindow(QMainWindow):
         try:
             if engine.apply_threshold(value):
                 self._mark_preview_changed()
+                self.processing_panel.refresh()
                 self.statusBar().showMessage(f"Anteprima bianco/nero - soglia {value}", 5000)
         except ValueError as exc:
             QMessageBox.warning(self, "Stencil", str(exc))
 
     def restore_original_image(self):
+        self.processing_panel.cancel_record(self.canvas.image_engine.active)
         if self.canvas.image_engine.restore_original():
+            self.processing_panel.refresh()
             self._mark_preview_changed()
             self.statusBar().showMessage("Immagine originale ripristinata", 3000)
         else:
             QMessageBox.information(self, "Stencil", "Nessuna immagine da ripristinare.")
 
     def preview_auto_bridges(self):
+        if self._preview_busy():
+            return
         engine = self.canvas.image_engine
         if not engine.has_image():
             QMessageBox.information(self, "Ponticelli", "Seleziona o importa un'immagine.")
@@ -284,6 +306,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Ponticelli", str(exc))
             return
         self._mark_preview_changed()
+        self.processing_panel.refresh()
         self.statusBar().showMessage(f"Anteprima: {count} ponticelli automatici", 8000)
         QMessageBox.information(
             self, "Anteprima ponticelli",
@@ -297,6 +320,7 @@ class MainWindow(QMainWindow):
             ("Importa", self.import_image), ("Centra", self.center_selected),
             ("Duplica", self.duplicate_selected), ("Elimina", self.delete_selected),
             ("Reset", self.reset_selected), ("Adatta materiale", self.fit_selected),
+            ("Stencil", self.show_processing_panel),
         ]:
             action = QAction(text, self)
             action.triggered.connect(slot)
@@ -327,7 +351,7 @@ class MainWindow(QMainWindow):
         self.canvas = Canvas(self.project)
         self.canvas.scene.selectionChanged.connect(self.refresh_properties)
         self.canvas.geometryChanged.connect(self.refresh_properties)
-        right_container = QWidget(); right_container.setMaximumWidth(300); right_layout = QVBoxLayout(right_container)
+        right_container = QWidget(); right_layout = QVBoxLayout(right_container)
         properties = QGroupBox("Proprietà CAD"); form = QFormLayout(properties)
         self.x_spin = self._spin(); self.y_spin = self._spin(); self.w_spin = self._spin(0.01, 100000.0); self.h_spin = self._spin(0.01, 100000.0)
         self.rotation_spin = QDoubleSpinBox(); self.rotation_spin.setRange(-360.0, 360.0); self.rotation_spin.setDecimals(1); self.rotation_spin.setSuffix("°")
@@ -337,7 +361,19 @@ class MainWindow(QMainWindow):
         actions = QGroupBox("Azioni"); actions_layout = QVBoxLayout(actions)
         for text, slot in [("Centra sul materiale", self.center_selected), ("Adatta al materiale", self.fit_selected), ("Duplica", self.duplicate_selected), ("Reset trasformazioni", self.reset_selected), ("Elimina", self.delete_selected)]:
             btn = QPushButton(text); btn.clicked.connect(slot); actions_layout.addWidget(btn)
-        right_layout.addWidget(actions); right_layout.addStretch(); layout.addWidget(left_container); layout.addWidget(self.canvas, 1); layout.addWidget(right_container)
+        right_layout.addWidget(actions); right_layout.addStretch()
+        self.right_tabs = QTabWidget()
+        self.right_tabs.setMinimumWidth(300)
+        self.right_tabs.setMaximumWidth(360)
+        self.right_tabs.addTab(right_container, "CAD")
+        self.processing_panel = ProcessingPanel(self.canvas.image_engine, self._mark_preview_changed)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.processing_panel)
+        self.right_tabs.addTab(scroll, "Stencil")
+        layout.addWidget(left_container)
+        layout.addWidget(self.canvas, 1)
+        layout.addWidget(self.right_tabs)
 
     def refresh_elements(self):
         records = self.canvas.image_engine.records
@@ -374,6 +410,8 @@ class MainWindow(QMainWindow):
 
     def refresh_properties(self):
         self.refresh_elements()
+        if hasattr(self, "processing_panel"):
+            self.processing_panel.refresh()
         geometry = self.canvas.get_selected_geometry()
         if not geometry: self.clear_properties(); return
         self._updating_properties = True
@@ -389,6 +427,8 @@ class MainWindow(QMainWindow):
         if self.canvas.center_selected(): self.refresh_properties(); self.statusBar().showMessage("Selezione centrata", 2000)
 
     def duplicate_selected(self):
+        if self._preview_busy():
+            return
         if self.canvas.duplicate_selected(): self.refresh_properties(); self.statusBar().showMessage("Elemento duplicato", 2000)
 
     def delete_selected(self):
