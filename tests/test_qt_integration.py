@@ -301,3 +301,126 @@ class QtIntegrationTests(unittest.TestCase):
         QTest.qWait(200)
         self._wait_for_preview()
         self.assertEqual(engine.records, [])
+
+    def _wait_for_vector(self):
+        for _ in range(300):
+            if self.window.vector_panel._running is None:
+                return
+            QTest.qWait(20)
+        self.fail("Vector worker timed out")
+
+    def test_vectorization_geometry_bridges_duplicate_and_roundtrip(self):
+        canvas = self.window.canvas
+        engine = canvas.image_engine
+        panel = self.window.vector_panel
+        self.assertTrue(canvas.import_image(str(self.image)))
+        original = engine.active
+        self.window.show_vector_panel()
+        self.assertEqual(self.window.right_tabs.currentIndex(), 2)
+        self.assertFalse(panel.generate_button.isEnabled())
+        self.assertTrue(engine.apply_threshold(128))
+        self.assertTrue(canvas.set_selected_geometry(x=-32, y=11, width=120, height=75,
+                                                    rotation=33, lock_aspect=False))
+        self.window.refresh_properties()
+        geometry = canvas.get_item_geometry(original.item)
+        self.assertTrue(panel.generate_button.isEnabled())
+        panel.generate()
+        self.assertTrue(panel.has_pending(original))
+        self.assertFalse(self.window._save_to(str(self.root / "vector-pending.lcs")))
+        self._wait_for_vector()
+        result = original.vector_result
+        self.assertIsNotNone(result)
+        self.assertEqual((result.outer_count, result.hole_count, result.vertices), (1, 1, 8))
+        self.assertEqual(canvas.get_item_geometry(original.item), geometry)
+        self.assertFalse(original.item._vector_item.path().isEmpty())
+        panel.only_checkbox.setChecked(True)
+        self.assertTrue(original.vector_only)
+        self.assertEqual(original.item.pixmap().toImage().pixelColor(20, 20).red(), 0)
+        self.window.duplicate_selected()
+        duplicate = engine.active
+        self.assertIsNot(original, duplicate)
+        self.assertEqual(duplicate.vector_result, result)
+        self.assertTrue(duplicate.vector_only)
+        self.assertIsNot(duplicate.item._vector_item, original.item._vector_item)
+        self.assertGreaterEqual(engine.preview_bridges(120.0, 3.0), 1)
+        self.window.refresh_properties()
+        self.assertIsNone(duplicate.vector_result)
+        self.assertFalse(duplicate.item._vector_item.isVisible())
+        self.assertIs(original.vector_result, result)
+        panel.generate()
+        self._wait_for_vector()
+        self.assertEqual(duplicate.vector_result.hole_count, 0)
+        self.assertTrue(original.vector_only)
+        target = self.root / "vectors.lcs"
+        before = engine.snapshot(canvas.get_item_geometry)
+        before_polygons = [record.vector_result.contours for record in engine.records]
+        self.assertTrue(self.window._save_to(str(target)))
+        self.image.unlink()
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(target), "")):
+            self.window.open_project()
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry), before)
+        self.assertEqual([record.vector_result.contours for record in engine.records], before_polygons)
+        self.window.elements_list.setCurrentRow(0)
+        self.assertTrue(panel.only_checkbox.isChecked())
+        self.assertTrue(engine.active.item._vector_only)
+        self.assertEqual(canvas.get_item_geometry(engine.active.item), geometry)
+        # Clear only the selected overlay; committed raster, geometry and other
+        # element's vector data must remain unchanged.
+        panel.clear()
+        self.assertIsNone(engine.active.vector_result)
+        self.assertEqual(engine.active.preview_mode, "threshold")
+        self.assertEqual(canvas.get_item_geometry(engine.active.item), geometry)
+        self.assertIsNotNone(engine.records[1].vector_result)
+
+    def test_vector_worker_stale_and_mask_change_not_applied_to_other_item(self):
+        canvas = self.window.canvas
+        engine = canvas.image_engine
+        panel = self.window.vector_panel
+        self.assertTrue(canvas.import_image(str(self.image)))
+        first = engine.active
+        self.assertTrue(engine.apply_threshold())
+        self.window.refresh_properties()
+        panel.generate()
+        self.assertTrue(panel.has_pending(first))
+        # Selection may change while a result is queued; apply to first only.
+        self.assertTrue(canvas.import_image(str(self.image)))
+        second = engine.active
+        self._wait_for_vector()
+        self.assertIsNotNone(first.vector_result)
+        self.assertIsNone(second.vector_result)
+        self.assertTrue(engine.apply_threshold())
+        self.window.refresh_properties()
+        panel.generate()
+        self.assertTrue(panel.has_pending(second))
+        # A newer mask is committed before the worker callback is dispatched.
+        self.assertTrue(engine.apply_threshold(155))
+        self.window.refresh_properties()
+        self._wait_for_vector()
+        self.assertIsNone(second.vector_result)
+        panel.generate()
+        self.window.restore_original_image()
+        self._wait_for_vector()
+        self.assertEqual(second.preview_mode, "original")
+        self.assertIsNone(second.vector_result)
+        self.assertTrue(engine.apply_threshold())
+        self.window.refresh_properties()
+        panel.generate()
+        self.window.delete_selected()
+        self._wait_for_vector()
+        self.assertEqual(len(engine.records), 1)
+        self.assertIs(engine.records[0], first)
+        self.assertIsNotNone(first.vector_result)
+
+    def test_vector_empty_mask_reports_error_and_dirty_state_unchanged(self):
+        canvas = self.window.canvas
+        engine = canvas.image_engine
+        panel = self.window.vector_panel
+        self.assertTrue(canvas.import_image(str(self.image)))
+        self.assertTrue(engine.apply_threshold(0))
+        self.window.refresh_properties()
+        self.window.document.set_modified(False)
+        panel.generate()
+        self._wait_for_vector()
+        self.assertIsNone(engine.active.vector_result)
+        self.assertIn("Nessuna area nera", panel.status_label.text())
+        self.assertFalse(self.window.document.is_modified())

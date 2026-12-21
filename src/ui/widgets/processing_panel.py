@@ -42,6 +42,8 @@ class PreviewWorker(QRunnable):
 class ProcessingPanel(QWidget):
     """One pending request per artwork; stale worker results are ignored."""
 
+    state_changed = Signal()
+
     def __init__(self, engine, mark_modified, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -186,6 +188,7 @@ class ProcessingPanel(QWidget):
         if record is None:
             self.selected_label.setText("Seleziona un elemento")
             self.status_label.setText("Le modifiche si applicano all'immagine selezionata.")
+            self.state_changed.emit()
             return
         self.selected_label.setText(record.source_name or "Immagine")
         pending = self._pending.get(record.id)
@@ -208,6 +211,7 @@ class ProcessingPanel(QWidget):
             modes = {"original": "Originale", "threshold": "Anteprima bianco e nero",
                      "bridges": "Anteprima con ponticelli"}
             self.status_label.setText(modes.get(record.preview_mode, "Anteprima"))
+        self.state_changed.emit()
 
     def _settings_changed(self, *_):
         if self._updating:

@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.2-dev
+Release 0.9.3-dev
 """
 
 from pathlib import Path
@@ -16,6 +16,7 @@ from PySide6.QtCore import Qt
 
 from ui.widgets.canvas import Canvas
 from ui.widgets.processing_panel import ProcessingPanel
+from ui.widgets.vector_panel import VectorPanel
 from ui.dialogs.new_project_dialog import NewProjectDialog
 from engine.document_engine import DocumentEngine
 from core.version import APP_VERSION
@@ -79,6 +80,7 @@ class MainWindow(QMainWindow):
         stencil_menu = menubar.addMenu("Stencil")
         for text, slot in [
             ("Elaborazione immagine", self.show_processing_panel),
+            ("Vettorizzazione automatica", self.show_vector_panel),
             ("Converti in bianco e nero...", self.convert_to_stencil_preview),
             ("Ripristina immagine originale", self.restore_original_image),
             ("Anteprima ponticelli automatici...", self.preview_auto_bridges),
@@ -189,7 +191,7 @@ class MainWindow(QMainWindow):
         return self._save_to(filename)
 
     def _save_to(self, filename):
-        if self.processing_panel.has_pending():
+        if self.processing_panel.has_pending() or self.vector_panel.has_pending():
             self.statusBar().showMessage("Attendi il completamento delle anteprime prima di salvare.", 5000)
             return False
         elements, assets, selected_id = self.canvas.image_engine.snapshot(
@@ -228,6 +230,9 @@ class MainWindow(QMainWindow):
 
     def show_processing_panel(self):
         self.right_tabs.setCurrentIndex(1)
+
+    def show_vector_panel(self):
+        self.right_tabs.setCurrentIndex(2)
 
     def _preview_busy(self):
         record = self.canvas.image_engine.active
@@ -320,7 +325,7 @@ class MainWindow(QMainWindow):
             ("Importa", self.import_image), ("Centra", self.center_selected),
             ("Duplica", self.duplicate_selected), ("Elimina", self.delete_selected),
             ("Reset", self.reset_selected), ("Adatta materiale", self.fit_selected),
-            ("Stencil", self.show_processing_panel),
+            ("Stencil", self.show_processing_panel), ("Vettori", self.show_vector_panel),
         ]:
             action = QAction(text, self)
             action.triggered.connect(slot)
@@ -371,6 +376,13 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.processing_panel)
         self.right_tabs.addTab(scroll, "Stencil")
+        self.vector_panel = VectorPanel(self.canvas.image_engine, self.processing_panel.has_pending,
+                                        self._mark_preview_changed)
+        vector_scroll = QScrollArea()
+        vector_scroll.setWidgetResizable(True)
+        vector_scroll.setWidget(self.vector_panel)
+        self.right_tabs.addTab(vector_scroll, "Vettori")
+        self.processing_panel.state_changed.connect(self.vector_panel.refresh)
         layout.addWidget(left_container)
         layout.addWidget(self.canvas, 1)
         layout.addWidget(self.right_tabs)
@@ -428,6 +440,9 @@ class MainWindow(QMainWindow):
 
     def duplicate_selected(self):
         if self._preview_busy():
+            return
+        if self.canvas.image_engine.active is not None and self.vector_panel.has_pending(self.canvas.image_engine.active):
+            self.statusBar().showMessage("Attendi il completamento della vettorizzazione.", 5000)
             return
         if self.canvas.duplicate_selected(): self.refresh_properties(); self.statusBar().showMessage("Elemento duplicato", 2000)
 

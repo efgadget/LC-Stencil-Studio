@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, QBuffer, QIODevice, QByteArray
 
 from ui.widgets.resize_pixmap_item import ResizablePixmapItem
 from engine.bridge_engine import add_island_bridges
+from core.vector_tracing import VectorResult, trace_mask
 from core.raster_processing import (DEFAULT_SETTINGS, MAX_PREVIEW_PIXELS,
                                     normalize_settings, process_rgba)
 
@@ -29,10 +30,17 @@ class ImageRecord:
     bridge_settings: dict = field(default_factory=dict)
     processing: dict = field(default_factory=lambda: dict(DEFAULT_SETTINGS))
 
+    vector_result: VectorResult | None = None
+    vector_only: bool = False
+    raster_revision: int = 0
+
     def state(self):
-        return {"mode": self.preview_mode, "threshold": self.threshold,
-                "bridge": dict(self.bridge_settings),
-                "processing": dict(self.processing)}
+        state = {"mode": self.preview_mode, "threshold": self.threshold,
+                 "bridge": dict(self.bridge_settings),
+                 "processing": dict(self.processing)}
+        if self.vector_result is not None:
+            state["vector"] = {"algorithm": 1, "only": self.vector_only}
+        return state
 
 
 class ImageEngine:
@@ -175,7 +183,11 @@ class ImageEngine:
         clone.preview_mode = record.preview_mode
         clone.bridge_settings = dict(record.bridge_settings)
         clone.processing = dict(record.processing)
-        return self._append(clone)
+        self._append(clone)
+        if record.vector_result is not None:
+            self.apply_vector_result(clone, record.vector_result, clone.raster_revision,
+                                     only=record.vector_only)
+        return clone
 
     def snapshot(self, geometry_for):
         """Return unique source assets, all instances, and the active identity."""
@@ -228,6 +240,58 @@ class ImageEngine:
         return any(candidate is record for candidate in self.records)
 
     @staticmethod
+    def mask_pixels(record):
+        """Read the actual committed black/white mask, including bridge strokes."""
+        if record is None or record.preview_mode not in ("threshold", "bridges"):
+            raise ValueError("Genera prima l’anteprima bianco e nero o con ponticelli")
+        pixmap = record.item.pixmap()
+        width, height = pixmap.width(), pixmap.height()
+        if width * height > MAX_PREVIEW_PIXELS:
+            raise ValueError("Maschera troppo grande")
+        image = pixmap.toImage().convertToFormat(QImage.Format.Format_Grayscale8)
+        raw = bytes(image.constBits())
+        stride = image.bytesPerLine()
+        if stride != width:
+            raw = b"".join(raw[y * stride:y * stride + width] for y in range(height))
+        return raw, width, height
+
+    @staticmethod
+    def _invalidate_vector(record):
+        record.raster_revision += 1
+        record.vector_result = None
+        record.vector_only = False
+        record.item.clear_vector_path()
+
+    def clear_vector(self, record):
+        if not self.contains_record(record):
+            return False
+        had_vector = record.vector_result is not None
+        self._invalidate_vector(record)
+        return had_vector
+
+    def apply_vector_result(self, record, result, revision, only=False):
+        """A result can only attach to the same unchanged, committed mask."""
+        if (not self.contains_record(record) or revision != record.raster_revision
+                or record.preview_mode not in ("threshold", "bridges")):
+            return False
+        if not isinstance(result, VectorResult) or (result.width, result.height) != (
+                record.original.width(), record.original.height()):
+            raise ValueError("Dimensioni dei tracciati non valide")
+        if not result.contours:
+            raise ValueError("Nessuna area nera da vettorizzare")
+        record.item.show_vector_path(result.contours, only)
+        record.vector_result = result
+        record.vector_only = bool(only)
+        return True
+
+    def set_vector_only(self, record, only):
+        if not self.contains_record(record) or record.vector_result is None:
+            return False
+        record.item.set_vector_only(only)
+        record.vector_only = bool(only)
+        return True
+
+    @staticmethod
     def source_rgba(record):
         """Copy original pixels on the GUI thread; workers receive only bytes."""
         if record is None:
@@ -273,6 +337,7 @@ class ImageEngine:
         pixmap = QPixmap.fromImage(image)
         if pixmap.isNull():
             raise ValueError("Impossibile mostrare l'anteprima")
+        self._invalidate_vector(record)
         record.item.setPixmap(pixmap)
         record.threshold = threshold
         record.processing = settings
@@ -299,6 +364,7 @@ class ImageEngine:
     def restore_original(self):
         if not self.has_image() or self.original_pixmap is None:
             return False
+        self._invalidate_vector(self.active)
         self.image_item.setPixmap(self.original_pixmap)
         self.active.preview_mode = "original"
         self.active.bridge_settings = {}
@@ -313,7 +379,11 @@ class ImageEngine:
         if bridge_px > min(source.width(), source.height()):
             raise ValueError("Ponticello troppo largo rispetto all'immagine")
         result, count = add_island_bridges(source, bridge_px, orientation)
-        self.image_item.setPixmap(QPixmap.fromImage(result))
+        pixmap = QPixmap.fromImage(result)
+        if pixmap.isNull():
+            raise ValueError("Impossibile mostrare i ponticelli")
+        self._invalidate_vector(self.active)
+        self.image_item.setPixmap(pixmap)
         self.active.preview_mode = "bridges"
         self.active.bridge_settings = {
             "image_width_mm": float(image_width_mm),
@@ -358,3 +428,13 @@ class ImageEngine:
                 raise
         else:
             raise ValueError("Anteprima salvata non riconosciuta")
+
+        vector = state.get("vector")
+        if vector is not None:
+            if (not isinstance(vector, dict) or type(vector.get("algorithm")) is not int
+                    or vector["algorithm"] != 1 or type(vector.get("only")) is not bool):
+                raise ValueError("Impostazioni vettoriali non valide")
+            raw, width, height = self.mask_pixels(self.active)
+            result = trace_mask(raw, width, height)
+            self.apply_vector_result(self.active, result, self.active.raster_revision,
+                                     only=vector["only"])
