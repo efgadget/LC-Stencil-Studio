@@ -3,6 +3,7 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from ui.windows.main_window import MainWindow
+from account.login_dialog import LoginDialog, SessionGuard
 from ui.dialogs.new_project_dialog import NewProjectDialog
 
 
@@ -18,6 +19,10 @@ def main():
 
     app = QApplication(sys.argv)
 
+    login = LoginDialog()
+    if login.exec() != login.DialogCode.Accepted:
+        sys.exit()
+
     dialog = NewProjectDialog()
 
     if dialog.exec() != dialog.DialogCode.Accepted:
@@ -31,6 +36,8 @@ def main():
     window = MainWindow(project)
 
     window.show()
+    guard = SessionGuard(window,login.client)
+    app.aboutToQuit.connect(guard.close)
 
     sys.exit(app.exec())
 

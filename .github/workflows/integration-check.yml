@@ -29,11 +29,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
       - name: Install application dependencies
         run: python -m pip install -r requirements.txt
+      - name: Install portal dependencies
+        run: python -m pip install -r portal/requirements.txt
       - name: Install independent DXF validator
         run: python -m pip install "ezdxf==1.4.5"
       - name: Verify Qt is available
         run: python -c "from PySide6.QtWidgets import QApplication; app = QApplication([])"
       - name: Check Python syntax
-        run: python -m compileall -q src tests
+        run: python -m compileall -q src portal tests
       - name: Run document and GUI integration tests
         run: python -m unittest discover -s tests -v

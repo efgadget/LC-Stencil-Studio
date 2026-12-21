@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body_class %}auth-body{% endblock %}
+{% block content %}
+<main class="auth-layout">
+  <section class="presentation" aria-label="Stencil Studio">
+    <a class="brand brand-light" href="{{ url_for('login') }}"><span class="brand-mark"><i></i><i></i><i></i><i></i></span><span>STENCIL<span class="brand-accent">STUDIO</span><small>LC · Laser design</small></span></a>
+    <div class="hero-copy"><h1>Progetta.<br>Personalizza.<br><em>Realizza.</em></h1><p>Il tuo ambiente di lavoro per creare stencil precisi, dalla progettazione vettoriale alla lavorazione laser.</p></div>
+    <div class="technical-art" aria-hidden="true"><div class="art-layer art-layer-back"></div><div class="art-layer art-layer-mid"></div><div class="art-layer art-layer-front"><div class="cutout"></div><div class="cutout cutout-two"></div><div class="crosshair"></div></div></div>
+    <div class="hero-footer">CAD in millimetri <span></span> SVG / DXF <span></span> Editor Windows</div>
+  </section>
+  <section class="auth-main">
+    <div class="auth-card">
+      <a class="mobile-brand brand" href="{{ url_for('login') }}"><span class="brand-mark"><i></i><i></i><i></i><i></i></span><span>STENCIL<span class="brand-accent">STUDIO</span></span></a>
+      {% include "flashes.html" %}
+      {% block form %}{% endblock %}
+    </div>
+    <footer>Stencil Studio · Created by <a href="https://www.efsolution.it">EF Solution</a></footer>
+  </section>
+</main>
+{% endblock %}

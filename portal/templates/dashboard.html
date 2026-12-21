@@ -1,0 +1,13 @@
+{% extends "private.html" %}
+{% block title %}Area riservata · Stencil Studio{% endblock %}
+{% block workspace %}
+<section id="panoramica" class="page-heading"><div><div class="eyebrow">Area riservata</div><h1>Ciao, {{ account.name }}</h1><p class="muted">Gestisci il tuo accesso a Stencil Studio.</p></div></section>
+<div class="metrics">
+ <article class="metric"><span>Stato licenza</span><strong>{{ access_state(account) }}</strong></article>
+ <article class="metric"><span>Scadenza licenza</span><strong>{{ iso_date(account.license_until-1 if account.license_until else None) }}</strong></article>
+ <article class="metric"><span>Email</span><strong class="good">Confermata</strong></article>
+</div>
+<section class="panel" id="licenza"><h2>La mia licenza</h2><p>{{ 'La licenza è attiva. Puoi utilizzare l’editor con il tuo account.' if allowed else 'Il tuo accesso al portale è attivo. L’amministratore deve abilitare la licenza per consentire l’uso dell’editor.' }}</p></section>
+<section class="panel" id="editor"><h2>Editor Windows</h2><p>Progetta gli stencil, elabora le immagini, crea ponticelli ed esporta i tracciati SVG e DXF.</p>{% if download and allowed %}<a class="primary action" href="{{ download }}">Scarica editor Windows</a>{% else %}<span class="status">{{ 'Installer non ancora pubblicato' if allowed else 'Disponibile con licenza attiva' }}</span>{% endif %}</section>
+<section class="panel" id="profilo"><h2>Il mio account</h2><dl><dt>Nome</dt><dd>{{ account.name }}</dd><dt>Email</dt><dd>{{ account.identity }}</dd></dl><a class="secondary action" href="/recover">Ripristina password</a></section>
+{% endblock %}

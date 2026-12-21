@@ -1,0 +1,18 @@
+{% extends "private.html" %}
+{% block title %}Amministrazione · Stencil Studio{% endblock %}
+{% block workspace %}
+<section id="panoramica" class="page-heading"><div><div class="eyebrow">Amministrazione</div><h1>Dashboard</h1><p class="muted">Controlla registrazioni e licenze dell'editor Windows.</p></div></section>
+<div class="metrics"><article class="metric"><span>Utenti registrati</span><strong>{{ users|length }}</strong></article><article class="metric"><span>Licenze attive</span><strong class="good">{{ active }}</strong></article><article class="metric"><span>Email da confermare</span><strong>{{ pending }}</strong></article></div>
+<section class="panel" id="utenti"><h2>Utenti e licenze</h2>
+<div class="table-scroll"><table><thead><tr><th>Nome / email</th><th>Stato</th><th>Scadenza</th><th>Azioni</th></tr></thead><tbody>
+{% for account in users %}
+<tr><td><strong>{{ account.name }}</strong><small>{{ account.identity }}</small></td><td><span class="status">{{ access_state(account) }}</span></td><td>{{ iso_date(account.license_until-1 if account.license_until else None) }}</td><td>
+<form method="post" action="{{ url_for('license_action',account_id=account.id) }}" class="license-form"><input type="hidden" name="csrf" value="{{ csrf() }}">
+{% if account.confirmed and not account.suspended %}<label class="sr-only" for="expiry-{{ account.id }}">Scadenza</label><input id="expiry-{{ account.id }}" type="date" name="expiry"><button class="primary small" name="action" value="activate">Attiva / rinnova</button>{% endif %}
+{% if account.license_until %}<button class="secondary small" name="action" value="revoke">Revoca licenza</button>{% endif %}
+<button class="secondary small" name="action" value="{{ 'restore' if account.suspended else 'suspend' }}">{{ 'Riattiva account' if account.suspended else 'Sospendi' }}</button>
+</form></td></tr>
+{% else %}<tr><td colspan="4" class="empty">Nessun utente registrato.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="panel" id="attivita"><h2>Registro attività</h2><div class="table-scroll"><table><thead><tr><th>Data</th><th>Operazione</th><th>Account</th></tr></thead><tbody>{% for event in events %}<tr><td>{{ iso_date(event.at) }}</td><td>{{ {'registered':'Registrazione','confirmed':'Conferma email','activate':'Attivazione licenza','revoke':'Revoca licenza','suspend':'Sospensione','restore':'Riattivazione','password_reset':'Ripristino password'}.get(event.action,event.action) }}</td><td>{{ event.target }}</td></tr>{% else %}<tr><td colspan="3" class="empty">Nessuna attività registrata.</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

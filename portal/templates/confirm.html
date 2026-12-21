@@ -1,0 +1,7 @@
+{% extends "auth.html" %}
+{% block form %}
+<h2>{{ 'Imposta la nuova password' if reset else 'Conferma il tuo indirizzo email' }}</h2>
+<form method="post" class="form-stack"><input type="hidden" name="csrf" value="{{ csrf() }}">
+{% if reset %}<label for="password">Nuova password</label><input id="password" name="password" type="password" minlength="10" maxlength="128" required autocomplete="new-password">{% endif %}
+<button class="primary">{{ 'Modifica password' if reset else 'Conferma email' }}</button></form>
+{% endblock %}
