@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
-from PySide6.QtWidgets import QCheckBox, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QLabel, QPushButton, QVBoxLayout, QWidget, QMessageBox, QDialog
 
 from core.vector_tracing import trace_mask
+from core.vector_editing import MAX_EDIT_VERTICES
+from ui.dialogs.vector_editor_dialog import VectorEditorDialog
 
 
 @dataclass(eq=False)
@@ -33,6 +35,8 @@ class TraceWorker(QRunnable):
 
 
 class VectorPanel(QWidget):
+    vector_changed = Signal()
+
     def __init__(self, engine, processing_pending, mark_modified, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -50,6 +54,9 @@ class VectorPanel(QWidget):
         self.generate_button = QPushButton("GENERA TRACCIATI")
         self.generate_button.clicked.connect(self.generate)
         layout.addWidget(self.generate_button)
+        self.edit_button = QPushButton("MODIFICA NODI")
+        self.edit_button.clicked.connect(self.open_editor)
+        layout.addWidget(self.edit_button)
         self.only_checkbox = QCheckBox("Mostra solo i contorni")
         self.only_checkbox.toggled.connect(self.toggle_only)
         layout.addWidget(self.only_checkbox)
@@ -90,6 +97,9 @@ class VectorPanel(QWidget):
             can_trace = (record is not None and record.preview_mode in ("threshold", "bridges")
                          and not self.processing_pending(record) and self._running is None)
             self.generate_button.setEnabled(can_trace)
+            self.edit_button.setEnabled(result is not None and result.vertices <= MAX_EDIT_VERTICES
+                                        and can_trace)
+            self.edit_button.setToolTip(f"Editor: massimo {MAX_EDIT_VERTICES} nodi complessivi")
             self.details_label.setText("")
             self.warning_label.setText("")
             if record is None:
@@ -107,7 +117,7 @@ class VectorPanel(QWidget):
             elif result is None:
                 self.status_label.setText("Pronto: verrà vettorizzata la maschera visibile, inclusi i ponticelli.")
             else:
-                self.status_label.setText("Tracciati generati")
+                self.status_label.setText("Tracciati modificati manualmente" if result.edited else "Tracciati generati")
             if result is not None:
                 self.details_label.setText(
                     f"Contorni chiusi: {len(result.contours)}\n"
@@ -119,14 +129,47 @@ class VectorPanel(QWidget):
                     notes.append(f"{result.point_contacts} contatti puntuali: correggere i collegamenti a larghezza zero.")
                 if result.hole_count:
                     notes.append("Controlla le isole del materiale e l'eventuale necessità di ponticelli.")
-                notes.append("Polilinee esatte; nessuna compensazione del taglio o verifica fisica.")
+                if result.edited:
+                    notes.append("Modifiche manuali: controlla ponticelli, dettagli e dimensioni. Le regolazioni raster sono bloccate per proteggere i tracciati.")
+                else:
+                    notes.append("Polilinee esatte; nessuna compensazione del taglio o verifica fisica.")
+                if result.vertices > MAX_EDIT_VERTICES:
+                    notes.append(f"Editor disponibile fino a {MAX_EDIT_VERTICES} nodi.")
                 self.warning_label.setText(" ".join(notes))
         finally:
             self._updating = False
 
+    def _confirm_discard(self, record):
+        if record.vector_result is None or not record.vector_result.edited:
+            return True
+        return QMessageBox.question(
+            self, "Tracciati modificati",
+            "Vuoi sostituire o eliminare le modifiche manuali di questo elemento?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+
+    def open_editor(self):
+        record = self.engine.active
+        if (record is None or record.vector_result is None or self._running is not None
+                or self.processing_pending(record)):
+            return
+        previous = record.vector_result
+        revision = record.raster_revision
+        try:
+            dialog = VectorEditorDialog(previous, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.edited_result != previous:
+                if self.engine.commit_vector_edit(record,dialog.edited_result,revision,previous):
+                    self.mark_modified()
+                    self.vector_changed.emit()
+        except (ValueError,TypeError) as exc:
+            self._error = (record.id,record.raster_revision,str(exc))
+        self.refresh()
+
     def generate(self):
         record = self.engine.active
         if self._running is not None or record is None or self.processing_pending(record):
+            return
+        if not self._confirm_discard(record):
             return
         try:
             mask, width, height = self.engine.mask_pixels(record)
@@ -155,6 +198,7 @@ class VectorPanel(QWidget):
                     only = request.record.vector_only
                     if self.engine.apply_vector_result(request.record, result, request.revision, only):
                         self.mark_modified()
+                        self.vector_changed.emit()
                 except Exception as exc:
                     error = str(exc)
             if error is not None:
@@ -167,8 +211,9 @@ class VectorPanel(QWidget):
 
     def clear(self):
         record = self.engine.active
-        if record is not None:
+        if record is not None and self._confirm_discard(record):
             if self.engine.clear_vector(record):
                 self.mark_modified()
+                self.vector_changed.emit()
             self._error = None
         self.refresh()

@@ -21,6 +21,7 @@ class VectorResult:
     height: int
     contours: tuple
     point_contacts: int = 0
+    edited: bool = False
 
     @cached_property
     def vertices(self):

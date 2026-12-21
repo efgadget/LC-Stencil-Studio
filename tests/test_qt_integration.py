@@ -12,13 +12,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 try:
     from PySide6.QtGui import QImage, QColor
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QDialog
 except ImportError as exc:
     raise unittest.SkipTest(f"PySide6 unavailable: {exc}")
 
 from core.material import Material
 from core.project import Project
 from ui.windows.main_window import MainWindow
+from ui.dialogs.vector_editor_dialog import VectorEditorDialog
 
 
 class QtIntegrationTests(unittest.TestCase):
@@ -424,3 +426,122 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertIsNone(engine.active.vector_result)
         self.assertIn("Nessuna area nera", panel.status_label.text())
         self.assertFalse(self.window.document.is_modified())
+
+    def _auto_vector(self):
+        canvas = self.window.canvas
+        engine = canvas.image_engine
+        self.assertTrue(canvas.import_image(str(self.image)))
+        self.assertTrue(engine.apply_threshold())
+        self.window.refresh_properties()
+        self.window.vector_panel.generate()
+        self._wait_for_vector()
+        return engine.active
+
+    def test_manual_editor_dialog_drag_fields_history_and_cancel(self):
+        record = self._auto_vector()
+        previous = record.vector_result
+        dialog = VectorEditorDialog(previous,self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.app.processEvents()
+        old = dialog.ring[0]
+        view = dialog.view
+        start = view.mapFromScene(QPointF(*old))
+        # Selecting a node does not move it.
+        QTest.mouseClick(view.viewport(),Qt.MouseButton.LeftButton,pos=start)
+        self.assertEqual(dialog.edited_result,previous)
+        target = view.mapFromScene(QPointF(old[0]-2,old[1]-2))
+        QTest.mousePress(view.viewport(),Qt.MouseButton.LeftButton,pos=start)
+        QTest.mouseMove(view.viewport(),target,delay=30)
+        QTest.mouseRelease(view.viewport(),Qt.MouseButton.LeftButton,pos=target)
+        self.app.processEvents()
+        self.assertTrue(dialog.edited_result.edited)
+        self.assertAlmostEqual(dialog.ring[0][0],old[0]-2,delta=0.3)
+        dialog.undo_button.click()
+        self.assertEqual(dialog.edited_result,previous)
+        dialog.redo_button.click()
+        self.assertTrue(dialog.edited_result.edited)
+        dialog.insert_button.click()
+        self.assertEqual(dialog.edited_result.vertices,previous.vertices+1)
+        dialog.x_spin.setValue(20)
+        dialog.y_spin.setValue(13)
+        dialog.move_button.click()
+        self.assertEqual(dialog.ring[1],(20,13))
+        dialog.delete_button.click()
+        self.assertEqual(dialog.edited_result.vertices,previous.vertices)
+        dialog.reject()
+        self.assertIs(record.vector_result,previous)
+
+    def test_editor_commit_roundtrip_duplicate_and_raster_protection(self):
+        record = self._auto_vector()
+        canvas = self.window.canvas
+        engine = canvas.image_engine
+        panel = self.window.vector_panel
+        previous = record.vector_result
+        geometry = canvas.get_item_geometry(record.item)
+        self.window.document.set_modified(False)
+        def cancel(dialog):
+            dialog.insert_node()
+            return QDialog.DialogCode.Rejected
+        with patch.object(VectorEditorDialog,"exec",new=cancel):
+            panel.open_editor()
+        self.assertIs(record.vector_result,previous)
+        self.assertFalse(self.window.document.is_modified())
+        def apply(dialog):
+            dialog.insert_node()
+            dialog.x_spin.setValue(30)
+            dialog.y_spin.setValue(10)
+            dialog.move_from_fields()
+            return QDialog.DialogCode.Accepted
+        with patch.object(VectorEditorDialog,"exec",new=apply):
+            panel.open_editor()
+        self.assertTrue(record.vector_result.edited)
+        self.assertEqual(record.vector_result.contours[0][1],(30,10))
+        self.assertEqual(canvas.get_item_geometry(record.item),geometry)
+        self.assertTrue(self.window.document.is_modified())
+        edited = record.vector_result
+        self.assertFalse(self.window.processing_panel.controls.isEnabled())
+        self.window.restore_original_image()
+        self.assertIs(record.vector_result,edited)
+        with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.No):
+            panel.clear()
+            panel.generate()
+        self.assertIs(record.vector_result,edited)
+        self.window.duplicate_selected()
+        duplicate = engine.active
+        self.assertEqual(duplicate.vector_result,edited)
+        self.assertIsNot(duplicate.item._vector_item,record.item._vector_item)
+        target = self.root / "manual.lcs"
+        before = engine.snapshot(canvas.get_item_geometry)
+        self.assertTrue(self.window._save_to(str(target)))
+        self.image.unlink()
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(target),"")):
+            self.window.open_project()
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),before)
+        self.assertEqual(engine.active.vector_result,edited)
+        self.assertFalse(self.window.processing_panel.controls.isEnabled())
+        with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Yes):
+            panel.generate()
+        self._wait_for_vector()
+        self.assertFalse(engine.active.vector_result.edited)
+        self.assertTrue(self.window.processing_panel.controls.isEnabled())
+        self.assertEqual(engine.records[0].vector_result,edited)
+
+    def test_invalid_manual_data_cannot_replace_open_project(self):
+        import json
+        record=self._auto_vector()
+        engine=self.window.canvas.image_engine
+        target=self.root / "valid.lcs"
+        self.assertTrue(self.window._save_to(str(target)))
+        valid=self.window.project
+        snapshot=engine.snapshot(self.window.canvas.get_item_geometry)
+        data=json.loads(target.read_text())
+        data["project"]["elements"][0]["stencil_preview"]["vector"]["algorithm"]=2
+        data["project"]["elements"][0]["stencil_preview"]["vector"]["edited_contours"]=[[[0,0],[20,20],[0,20],[20,0]]]
+        bad=self.root / "invalid.lcs"
+        bad.write_text(json.dumps(data))
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(bad),"")),patch.object(QMessageBox,"warning") as warn:
+            self.window.open_project()
+        self.assertTrue(warn.called)
+        self.assertIs(self.window.project,valid)
+        self.assertEqual(engine.snapshot(self.window.canvas.get_item_geometry),snapshot)

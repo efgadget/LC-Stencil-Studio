@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt, QBuffer, QIODevice, QByteArray
 from ui.widgets.resize_pixmap_item import ResizablePixmapItem
 from engine.bridge_engine import add_island_bridges
 from core.vector_tracing import VectorResult, trace_mask
+from core.vector_editing import validate_edited
 from core.raster_processing import (DEFAULT_SETTINGS, MAX_PREVIEW_PIXELS,
                                     normalize_settings, process_rgba)
 
@@ -39,7 +40,11 @@ class ImageRecord:
                  "bridge": dict(self.bridge_settings),
                  "processing": dict(self.processing)}
         if self.vector_result is not None:
-            state["vector"] = {"algorithm": 1, "only": self.vector_only}
+            state["vector"] = {"algorithm": 2 if self.vector_result.edited else 1, "only": self.vector_only}
+            if self.vector_result.edited:
+                # Store the user-edited geometry, never just a recipe to retrace.
+                state["vector"]["edited_contours"] = [
+                    [list(point) for point in ring] for ring in self.vector_result.contours]
         return state
 
 
@@ -284,6 +289,18 @@ class ImageEngine:
         record.vector_only = bool(only)
         return True
 
+    def commit_vector_edit(self, record, result, revision, previous):
+        """Apply an editor transaction only to the same unchanged vector source."""
+        if (not self.contains_record(record) or record.raster_revision != revision
+                or record.vector_result is not previous or not result.edited):
+            return False
+        normalized = validate_edited(result.contours, result.width, result.height)
+        if not self.apply_vector_result(record, normalized, revision, only=record.vector_only):
+            return False
+        # An in-flight trace based on the old vector revision cannot replace edits.
+        record.raster_revision += 1
+        return True
+
     def set_vector_only(self, record, only):
         if not self.contains_record(record) or record.vector_result is None:
             return False
@@ -432,9 +449,13 @@ class ImageEngine:
         vector = state.get("vector")
         if vector is not None:
             if (not isinstance(vector, dict) or type(vector.get("algorithm")) is not int
-                    or vector["algorithm"] != 1 or type(vector.get("only")) is not bool):
+                    or vector["algorithm"] not in (1, 2) or type(vector.get("only")) is not bool
+                    or (vector["algorithm"] == 2) != ("edited_contours" in vector)):
                 raise ValueError("Impostazioni vettoriali non valide")
             raw, width, height = self.mask_pixels(self.active)
-            result = trace_mask(raw, width, height)
+            if "edited_contours" in vector:
+                result = validate_edited(vector["edited_contours"], width, height)
+            else:
+                result = trace_mask(raw, width, height)
             self.apply_vector_result(self.active, result, self.active.raster_revision,
                                      only=vector["only"])

@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.3-dev
+Release 0.9.4-dev
 """
 
 from pathlib import Path
@@ -241,7 +241,16 @@ class MainWindow(QMainWindow):
             return True
         return False
 
+    def _manual_vector_locked(self):
+        record = self.canvas.image_engine.active
+        if record is not None and record.vector_result is not None and record.vector_result.edited:
+            self.statusBar().showMessage("Tracciati modificati: rimuovili o rigenerali dalla scheda Vettori.", 6000)
+            return True
+        return False
+
     def convert_to_stencil_preview(self):
+        if self._manual_vector_locked():
+            return
         if self._preview_busy():
             return
         engine = self.canvas.image_engine
@@ -263,6 +272,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Stencil", str(exc))
 
     def restore_original_image(self):
+        if self._manual_vector_locked():
+            return
         self.processing_panel.cancel_record(self.canvas.image_engine.active)
         if self.canvas.image_engine.restore_original():
             self.processing_panel.refresh()
@@ -272,6 +283,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Stencil", "Nessuna immagine da ripristinare.")
 
     def preview_auto_bridges(self):
+        if self._manual_vector_locked():
+            return
         if self._preview_busy():
             return
         engine = self.canvas.image_engine
@@ -383,6 +396,7 @@ class MainWindow(QMainWindow):
         vector_scroll.setWidget(self.vector_panel)
         self.right_tabs.addTab(vector_scroll, "Vettori")
         self.processing_panel.state_changed.connect(self.vector_panel.refresh)
+        self.vector_panel.vector_changed.connect(self.processing_panel.refresh)
         layout.addWidget(left_container)
         layout.addWidget(self.canvas, 1)
         layout.addWidget(self.right_tabs)
