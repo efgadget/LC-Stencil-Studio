@@ -51,6 +51,7 @@ class PortalTests(unittest.TestCase):
         self.admin.get("/admin/login")
         self.assertEqual(self.post(self.admin,"/admin/login",dict(identity="admin",password=ADMIN)).status_code,302)
         self.assertEqual(self.admin.get("/admin").status_code,200)
+        self.assertIn(b"installer.exe", self.admin.get("/admin").data)
 
     def license_action(self,action):
         with self.app.extensions["stencil_db"]() as db:

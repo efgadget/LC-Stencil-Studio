@@ -1,4 +1,4 @@
-name: Stencyl integration checks
+name: Stencil integration checks
 
 on:
   push:
@@ -27,15 +27,93 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
-      - name: Install application dependencies
-        run: python -m pip install -r requirements.txt
-      - name: Install portal dependencies
-        run: python -m pip install -r portal/requirements.txt
-      - name: Install independent DXF validator
-        run: python -m pip install "ezdxf==1.4.5"
+      - name: Install runtime and portal dependencies
+        run: python -m pip install -r requirements.txt -r portal/requirements.txt 'ezdxf==1.4.5'
       - name: Verify Qt is available
         run: python -c "from PySide6.QtWidgets import QApplication; app = QApplication([])"
       - name: Check Python syntax
         run: python -m compileall -q src portal tests
-      - name: Run document and GUI integration tests
+      - name: Run document, GUI and portal tests
         run: python -m unittest discover -s tests -v
+      - name: Test editor startup without network
+        run: python src/main.py --self-test
+
+  windows:
+    if: github.ref == 'refs/heads/integration/0.9.0-unified'
+    needs: tests
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+      - name: Install runtime and packaging dependencies
+        run: python -m pip install -r requirements.txt -r portal/requirements.txt -r packaging/requirements-build.txt 'ezdxf==1.4.5'
+      - name: Windows regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Build standalone Windows application
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name LCStencilStudio --paths src --add-data "src/resources;resources" --collect-all shapely src/main.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/collect_notices.py
+      - name: Smoke test standalone application
+        run: |
+          $p = Start-Process -FilePath .\dist\LCStencilStudio\LCStencilStudio.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Packaged application test failed: $($p.ExitCode)" }
+      - name: Build per-user installer and portable ZIP
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (!(Test-Path $nsis)) { $nsis = (Get-Command makensis.exe -ErrorAction Stop).Source }
+          & $nsis packaging\stencil.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path dist\LCStencilStudio -DestinationPath release\LCStencilStudio-0.10.1-preview-Portable-x64.zip
+      - name: Smoke test silent installation and uninstallation
+        run: |
+          $pkg = (Resolve-Path release\LCStencilStudio-0.10.1-preview-Setup-x64.exe).Path
+          $p = Start-Process -FilePath $pkg -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Installation failed' }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\LC Stencil Studio'
+          $exe = Join-Path $dir 'LCStencilStudio.exe'
+          if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+          $p = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Installed application test failed' }
+          $p = Start-Process -FilePath (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Uninstallation failed' }
+      - name: Generate SHA-256 checksums
+        run: |
+          Get-ChildItem release -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii release\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stencil-windows-x64-preview
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/0.9.0-unified'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stencil-windows-x64-preview
+          path: release
+      - name: Publish immutable prerelease after passing both test jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v0.10.1-preview
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Preview already exists; existing release is not overwritten.'
+          else
+            gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'LC Stencil Studio 0.10.1 Preview - Windows x64' --prerelease --notes 'First Windows preview with online authentication, license checking, portable package and per-user installer. Unsigned preview: check SHA256SUMS.txt before installing. Real workstation and laser testing remain required.'
+          fi

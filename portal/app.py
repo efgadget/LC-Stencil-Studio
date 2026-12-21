@@ -444,13 +444,14 @@ def create_app(config=None):
                 return redirect(url_for("login"))
         return render_template("confirm.html",reset=True)
 
+    def editor_download_url():
+        url=app.config["DOWNLOAD_URL"]
+        return url if url.startswith("https://") else ""
+
     @app.get("/area")
     @protected("user")
     def dashboard():
-        download=app.config["DOWNLOAD_URL"]
-        if not download.startswith("https://"):
-            download=""
-        return render_template("dashboard.html",account=g.account,download=download,
+        return render_template("dashboard.html",account=g.account,download=editor_download_url(),
                                allowed=editor_allowed(g.account))
 
     @app.get("/admin")
@@ -458,7 +459,7 @@ def create_app(config=None):
     def admin_dashboard():
         users=list(g.db.scalars(select(Account).where(Account.role=="user").order_by(Account.created.desc())))
         events=list(g.db.scalars(select(Audit).order_by(Audit.at.desc()).limit(30)))
-        return render_template("admin.html",users=users,events=events,
+        return render_template("admin.html",users=users,events=events,download=editor_download_url(),
                                active=sum(editor_allowed(a) for a in users),
                                pending=sum(not a.confirmed for a in users))
 

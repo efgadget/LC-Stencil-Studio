@@ -1,5 +1,4 @@
 """Desktop login and periodic license validation without persisting passwords."""
-import os
 from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import QTimer,QUrl
@@ -7,6 +6,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QLabel,QLineEdit,QPushButton,
                                QHBoxLayout)
 from account.client import PortalClient,AccessError,normalize_portal
+from account.config import portal_settings
 
 
 class LoginDialog(QDialog):
@@ -29,9 +29,9 @@ class LoginDialog(QDialog):
             field=QLineEdit()
             if label=="Indirizzo portale":
                 self.url=field
-                configured=os.getenv("STENCIL_PORTAL_URL","")
-                field.setText(configured or url)
-                field.setReadOnly(bool(configured))
+                configured,locked=portal_settings(url)
+                field.setText(configured)
+                field.setReadOnly(locked)
                 field.setPlaceholderText("https://…")
             elif label.startswith("Email"):
                 self.identity=field

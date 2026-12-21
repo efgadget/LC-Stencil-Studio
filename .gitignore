@@ -31,3 +31,7 @@ dist/
 *.db
 *.db-shm
 *.db-wal
+
+# Windows packaging output
+/release/
+*.spec

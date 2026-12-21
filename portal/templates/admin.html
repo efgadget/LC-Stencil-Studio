@@ -14,5 +14,6 @@
 </form></td></tr>
 {% else %}<tr><td colspan="4" class="empty">Nessun utente registrato.</td></tr>{% endfor %}
 </tbody></table></div></section>
+<section class="panel" id="editor"><h2>Editor Windows</h2><p>Scarica e collauda l’editor con il tuo account amministratore.</p>{% if download %}<a class="primary action" href="{{ download }}">Scarica editor Windows</a>{% else %}<span class="status">Installer non ancora pubblicato</span>{% endif %}</section>
 <section class="panel" id="attivita"><h2>Registro attività</h2><div class="table-scroll"><table><thead><tr><th>Data</th><th>Operazione</th><th>Account</th></tr></thead><tbody>{% for event in events %}<tr><td>{{ iso_date(event.at) }}</td><td>{{ {'registered':'Registrazione','confirmed':'Conferma email','activate':'Attivazione licenza','revoke':'Revoca licenza','suspend':'Sospensione','restore':'Riattivazione','password_reset':'Ripristino password'}.get(event.action,event.action) }}</td><td>{{ event.target }}</td></tr>{% else %}<tr><td colspan="3" class="empty">Nessuna attività registrata.</td></tr>{% endfor %}</tbody></table></div></section>
 {% endblock %}
