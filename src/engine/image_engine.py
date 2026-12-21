@@ -8,12 +8,14 @@ from uuid import uuid4
 
 from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtCore import Qt, QBuffer, QIODevice, QByteArray
+from PySide6.QtWidgets import QGraphicsItem
 
 from ui.widgets.resize_pixmap_item import ResizablePixmapItem
 from engine.bridge_engine import add_island_bridges
 from core.bridge_editing import parse_bridges, render_bridges
 from core.vector_tracing import VectorResult, trace_mask
 from core.vector_editing import validate_edited
+from core.layers import Layer, default_layer, normalize_layer, duplicate_name, move_layer
 from core.raster_processing import (DEFAULT_SETTINGS, MAX_PREVIEW_PIXELS,
                                     normalize_settings, process_rgba)
 
@@ -36,6 +38,11 @@ class ImageRecord:
     vector_result: VectorResult | None = None
     vector_only: bool = False
     raster_revision: int = 0
+    layer: Layer = field(default_factory=default_layer)
+
+    @property
+    def editable(self):
+        return self.layer.editable
 
     def state(self):
         state = {"mode": self.preview_mode, "threshold": self.threshold,
@@ -96,6 +103,39 @@ class ImageEngine:
         for index, record in enumerate(self.records, start=1):
             record.item.setZValue(index)
 
+    @staticmethod
+    def _apply_layer(record, layer):
+        if (record.layer.visible, record.layer.locked) != (layer.visible, layer.locked):
+            # Invalidate outstanding calculations without discarding committed data.
+            record.raster_revision += 1
+        record.layer = layer
+        record.item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, layer.editable)
+        record.item.setVisible(layer.visible)
+
+    def set_layer(self, record, **changes):
+        if not self.contains_record(record):
+            return False
+        state = record.layer.state()
+        state.update(changes)
+        layer = normalize_layer(state)
+        if layer == record.layer:
+            return False
+        self._apply_layer(record, layer)
+        return True
+
+    def reorder_layer(self, record, destination):
+        if not self.contains_record(record):
+            return False
+        index = next(i for i, candidate in enumerate(self.records) if candidate is record)
+        if type(destination) is not int or not 0 <= destination < len(self.records) or index == destination:
+            return False
+        self.records = move_layer(self.records, index, destination)
+        self._sync_z()
+        return True
+
+    def can_edit(self, record):
+        return self.contains_record(record) and record.editable
+
     def _append(self, record):
         self.records.append(record)
         self._sync_z()
@@ -133,7 +173,7 @@ class ImageEngine:
         item.setTransformOriginPoint(rect.center())
         record = ImageRecord(item=item, original=QPixmap(pixmap), png=png,
                              asset_id=hashlib.sha256(png).hexdigest(),
-                             source_name=source_name, source_path=source_path)
+                             source_name=source_name, source_path=source_path, layer=default_layer(source_name))
         if element_id is not None:
             record.id = element_id
         return record
@@ -165,7 +205,7 @@ class ImageEngine:
 
     def remove(self, item):
         record = self.record_for(item)
-        if record is None:
+        if not self.can_edit(record):
             return False
         self.records.remove(record)
         if self.active is record:
@@ -177,7 +217,7 @@ class ImageEngine:
 
     def duplicate(self, item):
         record = self.record_for(item)
-        if record is None:
+        if not self.can_edit(record):
             return None
         clone = self._make_record(QPixmap(record.original), record.png,
                                   record.source_name, record.source_path)
@@ -186,6 +226,7 @@ class ImageEngine:
         clone.item.setTransformOriginPoint(item.transformOriginPoint())
         clone.item.setRotation(item.rotation())
         clone.item.setPos(item.pos().x() + 10, item.pos().y() + 10)
+        clone.layer = Layer(duplicate_name(record.layer.name))
         clone.threshold = record.threshold
         clone.preview_mode = record.preview_mode
         clone.bridge_settings = deepcopy(record.bridge_settings)
@@ -202,6 +243,7 @@ class ImageEngine:
         for record in self.records:
             elements.append({"id": record.id, "asset_id": record.asset_id,
                              "source_name": record.source_name,
+                             "layer": record.layer.state(),
                              "geometry": geometry_for(record.item),
                              "stencil_preview": record.state()})
             if record.asset_id not in assets:
@@ -232,6 +274,8 @@ class ImageEngine:
             engine._append(record)
             geometry_apply(record.item, element["geometry"])
             engine.restore_preview(element.get("stencil_preview", {}))
+            if "layer" in element:
+                engine._apply_layer(record, normalize_layer(element["layer"]))
         engine.active = next((r for r in engine.records if r.id == project.selected_element_id), None)
         return engine
 
@@ -270,7 +314,7 @@ class ImageEngine:
         record.item.clear_vector_path()
 
     def clear_vector(self, record):
-        if not self.contains_record(record):
+        if not self.can_edit(record):
             return False
         had_vector = record.vector_result is not None
         self._invalidate_vector(record)
@@ -278,7 +322,7 @@ class ImageEngine:
 
     def apply_vector_result(self, record, result, revision, only=False):
         """A result can only attach to the same unchanged, committed mask."""
-        if (not self.contains_record(record) or revision != record.raster_revision
+        if (not self.can_edit(record) or revision != record.raster_revision
                 or record.preview_mode not in ("threshold", "bridges")):
             return False
         if not isinstance(result, VectorResult) or (result.width, result.height) != (
@@ -293,7 +337,7 @@ class ImageEngine:
 
     def commit_vector_edit(self, record, result, revision, previous):
         """Apply an editor transaction only to the same unchanged vector source."""
-        if (not self.contains_record(record) or record.raster_revision != revision
+        if (not self.can_edit(record) or record.raster_revision != revision
                 or record.vector_result is not previous or not result.edited):
             return False
         normalized = validate_edited(result.contours, result.width, result.height)
@@ -304,7 +348,7 @@ class ImageEngine:
         return True
 
     def set_vector_only(self, record, only):
-        if not self.contains_record(record) or record.vector_result is None:
+        if not self.can_edit(record) or record.vector_result is None:
             return False
         record.item.set_vector_only(only)
         record.vector_only = bool(only)
@@ -347,7 +391,7 @@ class ImageEngine:
 
     def apply_processed_mask(self, record, mask, width, height, threshold, settings):
         """Commit a worker result to the original record, never another selection."""
-        if not self.contains_record(record):
+        if not self.can_edit(record):
             return False
         if (width, height) != (record.original.width(), record.original.height()):
             raise ValueError("Dimensioni anteprima non valide")
@@ -372,7 +416,7 @@ class ImageEngine:
 
     def apply_threshold(self, threshold=128, settings=None):
         threshold = int(threshold)
-        if not self.has_image():
+        if not self.can_edit(self.active):
             return False
         record = self.active
         settings = normalize_settings(record.processing if settings is None else settings)
@@ -381,7 +425,7 @@ class ImageEngine:
         return self.apply_processed_mask(record, mask, width, height, threshold, settings)
 
     def restore_original(self):
-        if not self.has_image() or self.original_pixmap is None:
+        if not self.can_edit(self.active) or self.original_pixmap is None:
             return False
         self._invalidate_vector(self.active)
         self.image_item.setPixmap(self.original_pixmap)
@@ -397,7 +441,7 @@ class ImageEngine:
 
     def commit_advanced_bridges(self, record, bridges, revision, base=None):
         """Rebuild from the threshold mask; preserve immutable original pixels."""
-        if (not self.contains_record(record) or revision != record.raster_revision
+        if (not self.can_edit(record) or revision != record.raster_revision
                 or (record.vector_result is not None and record.vector_result.edited)):
             return False
         raw, width, height = self.advanced_bridge_source(record) if base is None else base
@@ -415,6 +459,8 @@ class ImageEngine:
 
     def preview_bridges(self, image_width_mm, bridge_width_mm, orientation="horizontal"):
         """Raster preview only. Physical dimensions refer to the unrotated image."""
+        if not self.can_edit(self.active):
+            raise ValueError("Livello nascosto o bloccato")
         if not 0 < float(image_width_mm) < float("inf") or not 0 < float(bridge_width_mm) < float("inf"):
             raise ValueError("Dimensioni non valide")
         source = self._binary_image(self.threshold)

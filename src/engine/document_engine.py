@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from core.project import Project
+from core.layers import normalize_layer
 from core.material import Material
 
 
@@ -134,6 +135,8 @@ class DocumentEngine:
                 raise ValueError("Risorsa immagine mancante")
             if not isinstance(element.get("source_name", ""), str):
                 raise ValueError("Nome immagine non valido")
+            if "layer" in element:
+                normalize_layer(element["layer"])
             geometry = element.get("geometry")
             if not isinstance(geometry, dict):
                 raise ValueError("Geometria elemento non valida")

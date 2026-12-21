@@ -16,6 +16,7 @@ class PreviewRequest:
     record: object
     threshold: int
     settings: dict
+    revision: int
 
 
 class WorkerSignals(QObject):
@@ -163,12 +164,12 @@ class ProcessingPanel(QWidget):
         return bool(record is not None and record.bridge_settings.get("algorithm") == 2 and record.bridge_settings.get("bridges"))
 
     def _available(self, record):
-        return (record is not None and not self._manual_locked(record) and not self._bridge_locked(record)
+        return (record is not None and record.editable and not self._manual_locked(record) and not self._bridge_locked(record)
                 and record.original.width() * record.original.height() <= self.engine.MAX_PREVIEW_PIXELS)
 
     def _drop_stale(self):
         for key, request in list(self._pending.items()):
-            if not self.engine.contains_record(request.record):
+            if not self.engine.can_edit(request.record) or request.record.raster_revision != request.revision:
                 self._pending.pop(key, None)
                 self._queue.pop(key, None)
 
@@ -192,13 +193,13 @@ class ProcessingPanel(QWidget):
         self.controls.setEnabled(available)
         self.generate_button.setEnabled(available)
         self.reset_button.setEnabled(available)
-        self.original_button.setEnabled(record is not None and not self._manual_locked(record) and not self._bridge_locked(record))
+        self.original_button.setEnabled(record is not None and record.editable and not self._manual_locked(record) and not self._bridge_locked(record))
         if record is None:
             self.selected_label.setText("Seleziona un elemento")
             self.status_label.setText("Le modifiche si applicano all'immagine selezionata.")
             self.state_changed.emit()
             return
-        self.selected_label.setText(record.source_name or "Immagine")
+        self.selected_label.setText(record.layer.name)
         pending = self._pending.get(record.id)
         if pending is not None and pending.record is record:
             threshold, settings = pending.threshold, pending.settings
@@ -209,7 +210,9 @@ class ProcessingPanel(QWidget):
         bg_enabled = available and settings["remove_background"]
         self.background_tolerance.setEnabled(bg_enabled)
         self.background_tolerance.slider_control.setEnabled(bg_enabled)
-        if self._manual_locked(record):
+        if not record.editable:
+            self.status_label.setText("Livello nascosto o bloccato: rendilo visibile e sbloccalo per elaborarlo.")
+        elif self._manual_locked(record):
             self.status_label.setText("Tracciati modificati: rimuovili o rigenerali dalla scheda Vettori prima di cambiare la maschera.")
         elif self._bridge_locked(record):
             self.status_label.setText("Ponticelli modificabili presenti: rimuovili nell’editor ponticelli prima di cambiare la maschera.")
@@ -231,7 +234,7 @@ class ProcessingPanel(QWidget):
         record = self.engine.active
         if not self._available(record):
             return
-        request = PreviewRequest(record, self.threshold.value(), self._read_settings())
+        request = PreviewRequest(record, self.threshold.value(), self._read_settings(), record.raster_revision)
         self._pending[record.id] = request
         self._queue[record.id] = request
         self._error = None
@@ -263,16 +266,16 @@ class ProcessingPanel(QWidget):
         self._worker = None
         self._worker_signals = None
         if (self._pending.get(request.record.id) is request
-                and self.engine.contains_record(request.record)):
+                and self.engine.can_edit(request.record) and request.record.raster_revision == request.revision):
             self._pending.pop(request.record.id, None)
             if error is None:
                 try:
                     mask, width, height = result
-                    self.engine.apply_processed_mask(
-                        request.record, mask, width, height,
-                        request.threshold, request.settings)
-                    # Mark again because a successful callback changes project content.
-                    self.mark_modified()
+                    if self.engine.apply_processed_mask(
+                            request.record, mask, width, height,
+                            request.threshold, request.settings):
+                        # Mark again because a successful callback changes project content.
+                        self.mark_modified()
                 except Exception as exc:
                     error = str(exc)
             if error is not None:
@@ -287,7 +290,7 @@ class ProcessingPanel(QWidget):
 
     def show_original(self):
         record = self.engine.active
-        if self._manual_locked(record) or self._bridge_locked(record):
+        if record is None or not record.editable or self._manual_locked(record) or self._bridge_locked(record):
             return
         self.cancel_record(record)
         self._error = None

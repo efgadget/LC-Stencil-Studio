@@ -77,7 +77,7 @@ class VectorPanel(QWidget):
 
     def _valid_request(self, request):
         return (request is not None
-                and self.engine.contains_record(request.record)
+                and self.engine.can_edit(request.record)
                 and request.record.raster_revision == request.revision
                 and not self.processing_pending(request.record))
 
@@ -90,11 +90,11 @@ class VectorPanel(QWidget):
         self._updating = True
         try:
             result = record.vector_result if record else None
-            self.selected_label.setText(record.source_name if record else "Seleziona un elemento")
-            self.only_checkbox.setEnabled(result is not None)
+            self.selected_label.setText(record.layer.name if record else "Seleziona un elemento")
+            self.only_checkbox.setEnabled(result is not None and record.editable)
             self.only_checkbox.setChecked(bool(record and record.vector_only))
-            self.clear_button.setEnabled(bool(record and (result is not None or self.has_pending(record))))
-            can_trace = (record is not None and record.preview_mode in ("threshold", "bridges")
+            self.clear_button.setEnabled(bool(record and record.editable and (result is not None or self.has_pending(record))))
+            can_trace = (record is not None and record.editable and record.preview_mode in ("threshold", "bridges")
                          and not self.processing_pending(record) and self._running is None)
             self.generate_button.setEnabled(can_trace)
             self.edit_button.setEnabled(result is not None and result.vertices <= MAX_EDIT_VERTICES
@@ -104,6 +104,8 @@ class VectorPanel(QWidget):
             self.warning_label.setText("")
             if record is None:
                 self.status_label.setText("Seleziona un'immagine.")
+            elif not record.editable:
+                self.status_label.setText("Livello nascosto o bloccato: rendilo visibile e sbloccalo per modificarlo.")
             elif self.processing_pending(record):
                 self.status_label.setText("Attendi l'aggiornamento della maschera.")
             elif self.has_pending(record):
@@ -150,7 +152,7 @@ class VectorPanel(QWidget):
 
     def open_editor(self):
         record = self.engine.active
-        if (record is None or record.vector_result is None or self._running is not None
+        if (record is None or not record.editable or record.vector_result is None or self._running is not None
                 or self.processing_pending(record)):
             return
         previous = record.vector_result
@@ -167,7 +169,7 @@ class VectorPanel(QWidget):
 
     def generate(self):
         record = self.engine.active
-        if self._running is not None or record is None or self.processing_pending(record):
+        if self._running is not None or record is None or not record.editable or self.processing_pending(record):
             return
         if not self._confirm_discard(record):
             return
@@ -211,7 +213,7 @@ class VectorPanel(QWidget):
 
     def clear(self):
         record = self.engine.active
-        if record is not None and self._confirm_discard(record):
+        if record is not None and record.editable and self._confirm_discard(record):
             if self.engine.clear_vector(record):
                 self.mark_modified()
                 self.vector_changed.emit()

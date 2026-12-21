@@ -153,3 +153,15 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(self.project.elements, elements)
         self.assertTrue(self.project.modified)
         self.assertEqual(target.read_bytes(), original)
+
+    def test_layer_data_roundtrip_and_reject_invalid_metadata(self):
+        elements,assets=self.scene_fixture()
+        elements[0]["layer"]={"name":"Scritte","visible":False,"locked":True}
+        elements[1]["layer"]={"name":"Disegno","visible":True,"locked":False}
+        target=self.root / "layer.lcs"
+        self.assertTrue(self.engine.save_scene_project(target,elements,assets,"original"))
+        self.assertEqual(self.engine.load_project(target).elements,elements)
+        saved=target.read_bytes()
+        elements[0]["layer"]["visible"]="false"
+        self.assertFalse(self.engine.save_scene_project(target,elements,assets,"original"))
+        self.assertEqual(target.read_bytes(),saved)

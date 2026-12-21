@@ -679,3 +679,146 @@ class QtIntegrationTests(unittest.TestCase):
         self.assertTrue(warn.called)
         self.assertIs(self.window.project,active)
         self.assertEqual(engine.snapshot(canvas.get_item_geometry),snapshot)
+
+    def test_layer_controls_order_visibility_and_locked_canvas_drag(self):
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        self.assertTrue(canvas.import_image(str(self.image)))
+        original=engine.active
+        self.assertEqual(original.layer.name,"island.png")
+        with patch("PySide6.QtWidgets.QInputDialog.getText",return_value=("Logo principale",True)):
+            self.window.rename_layer_button.click()
+        self.assertEqual(original.layer.name,"Logo principale")
+        self.window.duplicate_selected()
+        second=engine.active
+        self.assertEqual(second.layer.name,"Logo principale (copia)")
+        self.assertTrue(canvas.import_image(str(self.image)))
+        third=engine.active
+        self.assertEqual([r.item.zValue() for r in engine.records],[1,2,3])
+        self.window.bottom_layer_button.click()
+        self.assertEqual([r.id for r in engine.records],[third.id,original.id,second.id])
+        self.assertIs(engine.active,third)
+        self.window.forward_layer_button.click()
+        self.assertEqual([r.id for r in engine.records],[original.id,third.id,second.id])
+        self.window.top_layer_button.click()
+        self.assertEqual([r.id for r in engine.records],[original.id,second.id,third.id])
+        self.assertEqual(self.window.elements_list.currentRow(),2)
+        self.window.visibility_button.click()
+        self.assertFalse(third.layer.visible)
+        self.assertFalse(third.item.isVisible())
+        self.assertIs(engine.active,third)
+        self.assertIsNone(canvas.selected_item())
+        self.assertIsNone(canvas.selection_overlay)
+        self.assertFalse(self.window.cad_properties.isEnabled())
+        self.assertEqual(self.window.visibility_button.text(),"Mostra")
+        self.assertFalse(canvas.delete_selected())
+        self.assertFalse(engine.remove(third.item))
+        self.assertFalse(engine.apply_threshold())
+        self.window.visibility_button.click()
+        self.assertTrue(third.item.isVisible())
+        self.assertIs(engine.active,third)
+        self.assertIsNotNone(canvas.selection_overlay)
+        self.window.lock_layer_button.click()
+        self.assertTrue(third.layer.locked)
+        self.assertIsNone(canvas.selection_overlay)
+        self.assertFalse(canvas.set_selected_geometry(x=100))
+        self.assertFalse(canvas.center_selected())
+        self.assertFalse(canvas.duplicate_selected())
+        self.assertFalse(canvas.fit_selected_to_material())
+        self.assertFalse(engine.restore_original())
+        self.assertFalse(self.window.processing_panel.controls.isEnabled())
+        self.assertFalse(self.window.vector_panel.generate_button.isEnabled())
+        self.assertFalse(self.window.bridge_editor_button.isEnabled())
+        # Mouse movement cannot translate a locked artwork.
+        geometry=canvas.get_item_geometry(third.item)
+        self.window.show()
+        self.app.processEvents()
+        canvas.fit_material()
+        start=canvas.mapFromScene(third.item.mapToScene(QPointF(30,30)))
+        end=canvas.mapFromScene(third.item.mapToScene(QPointF(50,50)))
+        QTest.mousePress(canvas.viewport(),Qt.MouseButton.LeftButton,pos=start)
+        QTest.mouseMove(canvas.viewport(),end,delay=30)
+        QTest.mouseRelease(canvas.viewport(),Qt.MouseButton.LeftButton,pos=end)
+        self.assertEqual(canvas.get_item_geometry(third.item),geometry)
+        canvas.select_item(third.item)
+        self.window.lock_layer_button.click()
+        self.assertFalse(third.layer.locked)
+        self.assertTrue(canvas.set_selected_geometry(x=100))
+
+    def test_layer_roundtrip_hidden_selected_vector_and_shared_asset(self):
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        record=self._auto_vector()
+        self.window.vector_panel.only_checkbox.setChecked(True)
+        self.assertTrue(canvas.change_active_layer(name="Stencil A",locked=True,visible=False))
+        self.assertIs(engine.active,record)
+        self.assertTrue(canvas.import_image(str(self.image)))
+        second=engine.active
+        self.assertTrue(canvas.change_active_layer(name="Sfondo"))
+        self.window.elements_list.setCurrentRow(0)
+        self.assertIs(engine.active,record)
+        self.assertTrue(canvas.reorder_active_layer(1))
+        self.assertEqual([r.layer.name for r in engine.records],["Sfondo","Stencil A"])
+        self.assertFalse(record.editable)
+        snapshot=engine.snapshot(canvas.get_item_geometry)
+        target=self.root / "layers.lcs"
+        self.assertTrue(self.window._save_to(str(target)))
+        self.image.unlink()
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(target),"")):
+            self.window.open_project()
+        self.assertEqual(engine.snapshot(canvas.get_item_geometry),snapshot)
+        self.assertEqual(len(self.window.project.assets),1)
+        self.assertEqual(engine.active.layer.name,"Stencil A")
+        self.assertFalse(engine.active.layer.visible)
+        self.assertTrue(engine.active.layer.locked)
+        self.assertIsNone(canvas.selected_item())
+        self.assertEqual(self.window.elements_list.currentRow(),1)
+        self.assertIsNotNone(engine.active.vector_result)
+        self.assertTrue(engine.active.vector_only)
+        self.assertFalse(engine.clear_vector(engine.active))
+        self.window.visibility_button.click()
+        self.assertTrue(engine.active.item.isVisible())
+        self.assertTrue(engine.active.item._vector_item.isVisible())
+        self.assertTrue(engine.active.item._vector_only)
+        self.assertIsNone(canvas.selection_overlay)
+        self.window.lock_layer_button.click()
+        self.assertTrue(engine.active.editable)
+        self.assertIsNotNone(canvas.selection_overlay)
+
+    def test_layer_pending_jobs_and_old_document_defaults(self):
+        import json
+        canvas=self.window.canvas
+        engine=canvas.image_engine
+        record=self._auto_vector()
+        panel=self.window.processing_panel
+        threshold=record.threshold
+        panel.threshold.setValue(170)
+        self.assertTrue(panel.has_pending(record))
+        self.window.lock_layer_button.click()
+        self.assertFalse(record.layer.locked) # wait until worker commits
+        # A low-level state change also invalidates a queued request, even
+        # if the same layer is unlocked again before its callback runs.
+        canvas.change_active_layer(locked=True)
+        canvas.change_active_layer(locked=False)
+        self._wait_for_preview()
+        self.assertEqual(record.threshold,threshold)
+        # Reordering/renaming while a vector job is running is safe.
+        self.window.vector_panel.generate()
+        self.assertTrue(self.window.vector_panel.has_pending(record))
+        self.window.visibility_button.click()
+        self.assertTrue(record.layer.visible)
+        canvas.change_active_layer(name="Rinominato")
+        self._wait_for_vector()
+        self.assertEqual(record.layer.name,"Rinominato")
+        self.assertIsNotNone(record.vector_result)
+        target=self.root / "layers-current.lcs"
+        self.assertTrue(self.window._save_to(str(target)))
+        data=json.loads(target.read_text())
+        data["project"]["elements"][0].pop("layer")
+        old=self.root / "old-layer.lcs"
+        old.write_text(json.dumps(data))
+        with patch.object(QFileDialog,"getOpenFileName",return_value=(str(old),"")):
+            self.window.open_project()
+        self.assertEqual(engine.active.layer.name,"island.png")
+        self.assertTrue(engine.active.editable)
+        self.assertIsNotNone(engine.active.vector_result)

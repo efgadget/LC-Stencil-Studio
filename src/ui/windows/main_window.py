@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Main Window
-Release 0.9.5-dev
+Release 0.9.6-dev
 """
 
 from pathlib import Path
@@ -244,6 +244,13 @@ class MainWindow(QMainWindow):
             return True
         return False
 
+    def _layer_restricted(self):
+        record = self.canvas.image_engine.active
+        if record is not None and not record.editable:
+            self.statusBar().showMessage("Livello nascosto o bloccato: rendilo visibile e sbloccalo.", 5000)
+            return True
+        return False
+
     def _manual_vector_locked(self):
         record = self.canvas.image_engine.active
         if record is not None and record.vector_result is not None and record.vector_result.edited:
@@ -259,7 +266,7 @@ class MainWindow(QMainWindow):
         return False
 
     def open_bridge_editor(self):
-        if self._manual_vector_locked() or self._preview_busy():
+        if self._layer_restricted() or self._manual_vector_locked() or self._preview_busy():
             return
         engine = self.canvas.image_engine
         record = engine.active
@@ -287,7 +294,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self,"Ponticelli",str(exc))
 
     def convert_to_stencil_preview(self):
-        if self._manual_vector_locked() or self._advanced_bridge_locked():
+        if self._layer_restricted() or self._manual_vector_locked() or self._advanced_bridge_locked():
             return
         if self._preview_busy():
             return
@@ -310,7 +317,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Stencil", str(exc))
 
     def restore_original_image(self):
-        if self._manual_vector_locked() or self._advanced_bridge_locked():
+        if self._layer_restricted() or self._manual_vector_locked() or self._advanced_bridge_locked():
             return
         self.processing_panel.cancel_record(self.canvas.image_engine.active)
         if self.canvas.image_engine.restore_original():
@@ -321,7 +328,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Stencil", "Nessuna immagine da ripristinare.")
 
     def preview_auto_bridges(self):
-        if self._manual_vector_locked() or self._advanced_bridge_locked():
+        if self._layer_restricted() or self._manual_vector_locked() or self._advanced_bridge_locked():
             return
         if self._preview_busy():
             return
@@ -394,27 +401,53 @@ class MainWindow(QMainWindow):
 
     def create_ui(self):
         central = QWidget(); self.setCentralWidget(central); layout = QHBoxLayout(central)
-        left_container = QWidget(); left_container.setMaximumWidth(250)
+        left_container = QWidget(); left_container.setMinimumWidth(230); left_container.setMaximumWidth(270)
         left_layout = QVBoxLayout(left_container)
-        left = QListWidget(); left.addItems(["Progetti", "Livelli", "Materiali", "Preset"])
-        left.setMaximumHeight(115)
-        left_layout.addWidget(left)
-        self.elements_label = QLabel("Elementi (0)")
+        self.elements_label = QLabel("Livelli (0)")
         left_layout.addWidget(self.elements_label)
+        left_layout.addWidget(QLabel("Dal fondo al primo piano"))
         self.elements_list = QListWidget()
         self.elements_list.currentItemChanged.connect(self.select_list_element)
         left_layout.addWidget(self.elements_list, 1)
+        self.rename_layer_button = QPushButton("Rinomina livello")
+        self.rename_layer_button.clicked.connect(self.rename_layer)
+        left_layout.addWidget(self.rename_layer_button)
+        visibility_row = QHBoxLayout()
+        self.visibility_button = QPushButton("Nascondi")
+        self.visibility_button.clicked.connect(self.toggle_layer_visibility)
+        visibility_row.addWidget(self.visibility_button)
+        self.lock_layer_button = QPushButton("Blocca")
+        self.lock_layer_button.clicked.connect(self.toggle_layer_lock)
+        visibility_row.addWidget(self.lock_layer_button)
+        left_layout.addLayout(visibility_row)
+        order_row = QHBoxLayout()
+        self.back_layer_button = QPushButton("Indietro")
+        self.back_layer_button.clicked.connect(lambda: self.move_active_layer(-1))
+        order_row.addWidget(self.back_layer_button)
+        self.forward_layer_button = QPushButton("Avanti")
+        self.forward_layer_button.clicked.connect(lambda: self.move_active_layer(1))
+        order_row.addWidget(self.forward_layer_button)
+        left_layout.addLayout(order_row)
+        extreme_row = QHBoxLayout()
+        self.bottom_layer_button = QPushButton("In fondo")
+        self.bottom_layer_button.clicked.connect(lambda: self.move_active_layer(0, extreme=True))
+        extreme_row.addWidget(self.bottom_layer_button)
+        self.top_layer_button = QPushButton("In cima")
+        self.top_layer_button.clicked.connect(lambda: self.move_active_layer(1, extreme=True))
+        extreme_row.addWidget(self.top_layer_button)
+        left_layout.addLayout(extreme_row)
+        self.elements_list.itemDoubleClicked.connect(lambda *_: self.rename_layer())
         self.canvas = Canvas(self.project)
         self.canvas.scene.selectionChanged.connect(self.refresh_properties)
         self.canvas.geometryChanged.connect(self.refresh_properties)
         right_container = QWidget(); right_layout = QVBoxLayout(right_container)
-        properties = QGroupBox("Proprietà CAD"); form = QFormLayout(properties)
+        properties = QGroupBox("Proprietà CAD"); self.cad_properties = properties; form = QFormLayout(properties)
         self.x_spin = self._spin(); self.y_spin = self._spin(); self.w_spin = self._spin(0.01, 100000.0); self.h_spin = self._spin(0.01, 100000.0)
         self.rotation_spin = QDoubleSpinBox(); self.rotation_spin.setRange(-360.0, 360.0); self.rotation_spin.setDecimals(1); self.rotation_spin.setSuffix("°")
         self.aspect_lock = QCheckBox("Mantieni proporzioni"); self.aspect_lock.setChecked(True)
         form.addRow("X", self.x_spin); form.addRow("Y", self.y_spin); form.addRow("Larghezza", self.w_spin); form.addRow("Altezza", self.h_spin); form.addRow("Rotazione", self.rotation_spin); form.addRow(self.aspect_lock)
         apply_btn = QPushButton("APPLICA MISURE"); apply_btn.clicked.connect(self.apply_properties); form.addRow(apply_btn); right_layout.addWidget(properties)
-        actions = QGroupBox("Azioni"); actions_layout = QVBoxLayout(actions)
+        actions = QGroupBox("Azioni"); self.cad_actions = actions; actions_layout = QVBoxLayout(actions)
         for text, slot in [("Centra sul materiale", self.center_selected), ("Adatta al materiale", self.fit_selected), ("Duplica", self.duplicate_selected), ("Reset trasformazioni", self.reset_selected), ("Elimina", self.delete_selected)]:
             btn = QPushButton(text); btn.clicked.connect(slot); actions_layout.addWidget(btn)
         right_layout.addWidget(actions); right_layout.addStretch()
@@ -424,6 +457,7 @@ class MainWindow(QMainWindow):
         self.right_tabs.addTab(right_container, "CAD")
         self.processing_panel = ProcessingPanel(self.canvas.image_engine, self._mark_preview_changed)
         bridge_button = QPushButton("EDITOR PONTICELLI")
+        self.bridge_editor_button = bridge_button
         bridge_button.clicked.connect(self.open_bridge_editor)
         self.processing_panel.layout().insertWidget(self.processing_panel.layout().count()-1,bridge_button)
         scroll = QScrollArea()
@@ -441,25 +475,86 @@ class MainWindow(QMainWindow):
         layout.addWidget(left_container)
         layout.addWidget(self.canvas, 1)
         layout.addWidget(self.right_tabs)
+        self.refresh_properties()
 
     def refresh_elements(self):
         records = self.canvas.image_engine.records
         active = self.canvas.image_engine.active
-        signature = tuple((record.id, record.source_name) for record in records)
+        signature = tuple((record.id, record.layer) for record in records)
         self.elements_list.blockSignals(True)
         try:
             if signature != self._element_signature:
                 self.elements_list.clear()
                 for index, record in enumerate(records, start=1):
-                    item = QListWidgetItem(f"{index}. {record.source_name or 'Immagine'}")
+                    tags = (" [nascosto]" if not record.layer.visible else "") + (" [bloccato]" if record.layer.locked else "")
+                    item = QListWidgetItem(f"{index}. {record.layer.name}{tags}")
+                    item.setToolTip(f"{record.layer.name}\nSorgente: {record.source_name}{tags}")
                     item.setData(Qt.ItemDataRole.UserRole, record.id)
                     self.elements_list.addItem(item)
                 self._element_signature = signature
             row = next((i for i, record in enumerate(records) if record is active), -1)
             self.elements_list.setCurrentRow(row)
-            self.elements_label.setText(f"Elementi ({len(records)})")
+            self.elements_label.setText(f"Livelli ({len(records)})")
         finally:
             self.elements_list.blockSignals(False)
+        self.refresh_layer_controls()
+
+    def refresh_layer_controls(self):
+        record = self.canvas.image_engine.active
+        records = self.canvas.image_engine.records
+        index = next((i for i, candidate in enumerate(records) if candidate is record), -1)
+        has_layer = index >= 0
+        self.rename_layer_button.setEnabled(has_layer)
+        self.visibility_button.setEnabled(has_layer)
+        self.lock_layer_button.setEnabled(has_layer)
+        self.visibility_button.setText("Mostra" if has_layer and not record.layer.visible else "Nascondi")
+        self.lock_layer_button.setText("Sblocca" if has_layer and record.layer.locked else "Blocca")
+        self.back_layer_button.setEnabled(index > 0)
+        self.bottom_layer_button.setEnabled(index > 0)
+        self.forward_layer_button.setEnabled(has_layer and index < len(records)-1)
+        self.top_layer_button.setEnabled(has_layer and index < len(records)-1)
+        editable = bool(has_layer and record.editable)
+        if hasattr(self, "cad_properties"):
+            self.cad_properties.setEnabled(editable)
+            self.cad_actions.setEnabled(editable)
+        if hasattr(self, "bridge_editor_button"):
+            self.bridge_editor_button.setEnabled(editable)
+
+    def rename_layer(self):
+        record = self.canvas.image_engine.active
+        if record is None:
+            return
+        name, ok = QInputDialog.getText(self, "Rinomina livello", "Nome livello:", text=record.layer.name)
+        if ok:
+            try:
+                self.canvas.change_active_layer(name=name)
+            except ValueError as exc:
+                QMessageBox.warning(self, "Livelli", str(exc))
+
+    def _layer_change_busy(self, record):
+        if self.processing_panel.has_pending(record) or self.vector_panel.has_pending(record):
+            self.statusBar().showMessage("Attendi il completamento dell'elaborazione prima di bloccare o nascondere.", 5000)
+            return True
+        return False
+
+    def toggle_layer_visibility(self):
+        record = self.canvas.image_engine.active
+        if record is not None and not self._layer_change_busy(record):
+            self.canvas.change_active_layer(visible=not record.layer.visible)
+
+    def toggle_layer_lock(self):
+        record = self.canvas.image_engine.active
+        if record is not None and not self._layer_change_busy(record):
+            self.canvas.change_active_layer(locked=not record.layer.locked)
+
+    def move_active_layer(self, step, extreme=False):
+        records = self.canvas.image_engine.records
+        record = self.canvas.image_engine.active
+        index = next((i for i, candidate in enumerate(records) if candidate is record), -1)
+        if index < 0:
+            return
+        target = (0 if step == 0 else len(records)-1) if extreme else index + step
+        self.canvas.reorder_active_layer(target)
 
     def select_list_element(self, current, previous):
         if current is None:
@@ -491,10 +586,12 @@ class MainWindow(QMainWindow):
         if ok: self.refresh_properties(); self.statusBar().showMessage("Misure CAD applicate", 2000)
 
     def center_selected(self):
+        if self._layer_restricted():
+            return
         if self.canvas.center_selected(): self.refresh_properties(); self.statusBar().showMessage("Selezione centrata", 2000)
 
     def duplicate_selected(self):
-        if self._preview_busy():
+        if self._layer_restricted() or self._preview_busy():
             return
         if self.canvas.image_engine.active is not None and self.vector_panel.has_pending(self.canvas.image_engine.active):
             self.statusBar().showMessage("Attendi il completamento della vettorizzazione.", 5000)
@@ -502,10 +599,16 @@ class MainWindow(QMainWindow):
         if self.canvas.duplicate_selected(): self.refresh_properties(); self.statusBar().showMessage("Elemento duplicato", 2000)
 
     def delete_selected(self):
+        if self._layer_restricted():
+            return
         if self.canvas.delete_selected(): self.refresh_properties(); self.statusBar().showMessage("Elemento eliminato", 2000)
 
     def reset_selected(self):
+        if self._layer_restricted():
+            return
         if self.canvas.reset_selected_transform(): self.refresh_properties(); self.statusBar().showMessage("Trasformazioni ripristinate", 2000)
 
     def fit_selected(self):
+        if self._layer_restricted():
+            return
         if self.canvas.fit_selected_to_material(): self.refresh_properties(); self.statusBar().showMessage("Selezione adattata al materiale", 2000)

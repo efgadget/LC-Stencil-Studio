@@ -1,7 +1,7 @@
 """
 LC Stencil Studio
 Canvas Widget
-Release 0.9.5-dev
+Release 0.9.6-dev
 """
 
 import math
@@ -67,20 +67,46 @@ class Canvas(QGraphicsView):
     def update_selection(self):
         item = self.selected_item()
         self.image_engine.set_active(item)
-        if item is self.current_selected_item and self.selection_overlay is not None:
+        editable = self.image_engine.can_edit(self.image_engine.active)
+        if item is self.current_selected_item and (self.selection_overlay is not None) == editable:
             return
         self._remove_selection_overlay()
         self.current_selected_item = item
-        if item is not None:
+        if editable:
             self.selection_overlay = SelectionOverlay(item)
             self.selection_overlay.setVisible(True)
             self.selection_overlay.update()
 
     def select_item(self, item):
+        record = self.image_engine.record_for(item)
         self.scene.clearSelection()
-        if item is not None:
+        if record is not None and record.layer.visible:
             item.setSelected(True)
         self.update_selection()
+        # A hidden layer remains selected in the layer list for inspection
+        # and re-showing, but is never selected on the QGraphicsScene.
+        if record is not None and not record.layer.visible:
+            self.image_engine.set_active(item)
+        self.geometryChanged.emit()
+
+    def editable_item(self):
+        item = self.selected_item()
+        return item if self.image_engine.can_edit(self.image_engine.record_for(item)) else None
+
+    def change_active_layer(self, **changes):
+        record = self.image_engine.active
+        if not self.image_engine.set_layer(record, **changes):
+            return False
+        self.project.modified = True
+        self.select_item(record.item)
+        return True
+
+    def reorder_active_layer(self, destination):
+        if not self.image_engine.reorder_layer(self.image_engine.active, destination):
+            return False
+        self.project.modified = True
+        self.geometryChanged.emit()
+        return True
 
     @staticmethod
     def apply_item_geometry(item, geometry):
@@ -118,7 +144,7 @@ class Canvas(QGraphicsView):
         return item.mapRectToScene(item.rect()) if item is not None else None
 
     def get_selected_geometry(self):
-        return self.get_item_geometry(self.selected_item())
+        return self.get_item_geometry(self.image_engine.image_item)
 
     def get_item_geometry(self, item):
         if item is None:
@@ -135,7 +161,7 @@ class Canvas(QGraphicsView):
 
     def set_selected_geometry(self, x=None, y=None, width=None, height=None,
                               rotation=None, lock_aspect=True):
-        item = self.selected_item()
+        item = self.editable_item()
         if item is None:
             return False
         rect = item.boundingRect()
@@ -165,7 +191,7 @@ class Canvas(QGraphicsView):
         return True
 
     def center_selected(self):
-        item = self.selected_item()
+        item = self.editable_item()
         if item is None:
             return False
         material_rect = self.material_rect()
@@ -179,7 +205,7 @@ class Canvas(QGraphicsView):
         return True
 
     def reset_selected_transform(self):
-        item = self.selected_item()
+        item = self.editable_item()
         if item is None:
             return False
         item.setTransform(QTransform())
@@ -192,7 +218,7 @@ class Canvas(QGraphicsView):
         return True
 
     def delete_selected(self):
-        item = self.selected_item()
+        item = self.editable_item()
         if item is None:
             return False
         self._remove_selection_overlay()
@@ -205,7 +231,7 @@ class Canvas(QGraphicsView):
         return True
 
     def duplicate_selected(self):
-        item = self.selected_item()
+        item = self.editable_item()
         if item is None:
             return False
         clone = self.image_engine.duplicate(item)
@@ -217,7 +243,7 @@ class Canvas(QGraphicsView):
         return True
 
     def fit_selected_to_material(self):
-        item = self.selected_item()
+        item = self.editable_item()
         material_rect = self.material_rect()
         if item is None or material_rect is None:
             return False
@@ -244,8 +270,11 @@ class Canvas(QGraphicsView):
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
+        previous = self.image_engine.active
         super().mousePressEvent(event)
         self.update_selection()
+        if self.image_engine.active is not previous:
+            self.geometryChanged.emit()
 
     def mouseMoveEvent(self, event):
         if self._panning:
@@ -256,7 +285,7 @@ class Canvas(QGraphicsView):
             event.accept()
             return
         super().mouseMoveEvent(event)
-        if self.selected_item() is not None:
+        if self.editable_item() is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self.project.modified = True
             self.geometryChanged.emit()
 
